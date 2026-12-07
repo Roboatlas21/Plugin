@@ -485,6 +485,28 @@ func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
 	assertResolvedGuidePins(t, s, userMain, nil)
 }
 
+func TestStoredDeviceGuidePinsMigrateOnAnUnrelatedSave(t *testing.T) {
+	s := newTestServer()
+	id := Identity{UserID: userMain.user, ProfileID: userMain.profileID}
+	key := settingsKey(id)
+	legacy := M{
+		"desktop": M{"liveTvSavedFilters": []string{"group:News"}},
+		"tv":      M{"liveTvSavedFilters": []string{"group:News", "group:Sports"}},
+	}
+	wantValue(t, s.saveJSON(t.Context(), key, legacy), nil)
+	assertResolvedGuidePins(t, s, userMain, nil, "group:News", "group:Sports")
+	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/tv",
+		M{"profile": M{"clockBehavior": "always", "liveTvSavedFilters": []string{"group:Stale"}}}, http.StatusOK)
+	assertResolvedGuidePins(t, s, userMain, nil, "group:News", "group:Sports")
+
+	var stored M
+	_, err := s.loadJSON(t.Context(), key, &stored)
+	wantValue(t, err, nil)
+	wantValue(t, stored["desktop"].(M)["liveTvSavedFilters"], nil)
+	wantValue(t, stored["tv"].(M)["liveTvSavedFilters"], nil)
+	wantValue(t, stored["tv"].(M)["clockBehavior"], "always")
+}
+
 func TestWatchPartySubtitlesBelongToTheirHost(t *testing.T) {
 	s := newTestServer()
 	const path = "/Moonfin/WatchParty/31366623-4606-488f-b5c0-c837c80d0227"

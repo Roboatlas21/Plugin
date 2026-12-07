@@ -32,14 +32,15 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private static LiveTvChannel Channel(string id) => new() { Id = Guid.NewGuid(), ExternalId = id, ServiceName = "Emby" };
     private static List<ChannelInfo> Stations(string group) => [new() { Id = "xtream_42", TunerHostId = "native", ChannelGroup = group }];
     private void WriteCache(string group, int minute) => WriteCache(group, _start.AddMinutes(minute));
-    private void WriteCache(string group, DateTime writtenAt) {
-        var path = Path.Combine(_cache.FullName, "first_channels");
-        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new[] { new { Id = _m3u.ExternalId, ChannelGroup = group } }));
+    private void WriteCache(string group, DateTime writtenAt) => WriteHostCache("first", _m3u, group, writtenAt);
+    private void WriteHostCache(string hostId, LiveTvChannel channel, string group, DateTime writtenAt) {
+        var path = Path.Combine(_cache.FullName, hostId + "_channels");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new[] { new { Id = channel.ExternalId, ChannelGroup = group } }));
         File.SetLastWriteTimeUtc(path, writtenAt);
     }
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
-        Func<BaseItem, bool>? includeInDtos = null)
+        Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -61,7 +62,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             RecordingHostProxy.Create<ITunerHostManager>((_, _) => new[] { tuner }),
             RecordingHostProxy.Create<IServerConfigurationManager>((m, _) => m.Name switch {
                 "get_ApplicationPaths" => RecordingHostProxy.Create<IServerApplicationPaths>((_, _) => _cache.FullName),
-                "GetConfiguration" => new LiveTvOptions { TunerHosts = [new() { Id = "first", Type = "m3u" }, new() { Id = "native", Type = "xtream-library" }] },
+                "GetConfiguration" => new LiveTvOptions { TunerHosts = configuredTuners ?? [new() { Id = "first", Type = "m3u" }, new() { Id = "native", Type = "xtream-library" }] },
                 _ => throw new NotSupportedException(m.Name)
             }),
             RecordingHostProxy.Create<IUserManager>((_, _) => new User("viewer", "auth", "reset")),
@@ -239,6 +240,47 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Empty(channel.GetProperty("groups").EnumerateArray());
         Assert.Equal(replacement.Id.ToString("N"), Assert.Single(result.UnresolvedChannelIds!));
         Assert.True(result.Partial);
+    }
+
+    [Fact]
+    public async Task RewritingTheTunerCacheDoesNotReplaceGroupsFromTheCompletedImport()
+    {
+        using var service = Service(_ => [_m3u]);
+        var id = _m3u.Id.ToString("N");
+        Assert.Equal("News", Assert.Single((await service.GetAsync(_viewer, default)).Groups[id]));
+
+        // Channel mapping can rewrite the cache without importing that lineup.
+        WriteCache("Sports", 6);
+        var afterMapping = await service.GetAsync(_viewer, default);
+        Assert.False(afterMapping.Partial);
+        Assert.Equal("News", Assert.Single(afterMapping.Groups[id]));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        var afterImport = await service.GetAsync(_viewer, default);
+        Assert.False(afterImport.Partial);
+        Assert.Equal("Sports", Assert.Single(afterImport.Groups[id]));
+    }
+
+    [Fact]
+    public async Task MissingCacheForTheSamePlaylistLeavesItsGroupsUnresolved()
+    {
+        var other = Channel("m3u_other");
+        using var service = Service(_ => [_m3u, other], configuredTuners:
+        [
+            new() { Id = "first", Type = "m3u", Url = "https://shared.example/channels.m3u" },
+            new() { Id = "second", Type = "m3u", Url = "https://shared.example/channels.m3u" },
+            new() { Id = "third", Type = "m3u", Url = "https://other.example/channels.m3u" },
+        ]);
+        File.Delete(Path.Combine(_cache.FullName, "first_channels"));
+        WriteHostCache("second", _m3u, "Wrong", _start.AddMinutes(1));
+        WriteHostCache("third", other, "Sports", _start.AddMinutes(1));
+
+        var result = await service.GetAsync(_viewer, default);
+        Assert.True(result.Partial);
+        Assert.Equal(_m3u.Id.ToString("N"), Assert.Single(result.UnresolvedChannelIds!));
+        Assert.DoesNotContain(_m3u.Id.ToString("N"), result.Groups.Keys);
+        Assert.Equal("Sports", Assert.Single(result.Groups[other.Id.ToString("N")]));
     }
 
     [Fact]

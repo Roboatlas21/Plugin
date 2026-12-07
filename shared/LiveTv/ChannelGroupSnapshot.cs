@@ -73,6 +73,11 @@ namespace Moonfin.LiveTv
 
         public bool CanShare => _visibleIds.Count <= 100_000;
 
+        public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
+
+        public bool HasVerifiedGroups => _incompleteGroups.Count == 0 &&
+            _visibleIds.All(id => !_ambiguous.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id);
+
         public void Add(int adapter, string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false)
         {
             if (string.IsNullOrEmpty(externalId) || !_visibleIds.Contains(externalId) || _ambiguous.Contains(externalId)) return;
@@ -137,10 +142,11 @@ namespace Moonfin.LiveTv
         private readonly HashSet<string> _conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private ChannelGroupSnapshot? _lastRead;
         private (long Generation, long CompletedAt)? _lastImport;
+        private bool _lastReadVerifiedImport;
 
         public async Task<ChannelGroupSnapshot> GetAsync(
             IEnumerable<string> visibleIds, (long Generation, long CompletedAt)? import, Func<bool> importCurrent,
-            Func<ChannelGroupSnapshot, CancellationToken, Task> read, CancellationToken token)
+            Func<ChannelGroupSnapshot, CancellationToken, Task> read, CancellationToken token, bool reuseVerifiedImport = false)
         {
             var previous = Volatile.Read(ref _lastRead);
             await _gate.WaitAsync(token).ConfigureAwait(false);
@@ -148,15 +154,22 @@ namespace Moonfin.LiveTv
             {
                 token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
-                if (_lastRead != null && _lastRead != previous && _lastImport == import && _lastRead.Covers(visibleIds))
+                var verifiedImport = reuseVerifiedImport && _lastReadVerifiedImport && _lastImport == import;
+                if (_lastRead != null && _lastImport == import && (_lastRead != previous || verifiedImport) && _lastRead.Covers(visibleIds))
                     return _lastRead;
                 var current = new ChannelGroupSnapshot(visibleIds);
                 await read(current, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
                 current.UpdateConflicts(_conflicts);
-                _lastImport = import;
-                Volatile.Write(ref _lastRead, current.CanShare ? current : null);
+                // Keep the verified lineup when a newer cache rewrite cannot be attributed to this import.
+                var currentVerified = reuseVerifiedImport && import is { CompletedAt: > 0 } && current.CanShare && current.HasVerifiedGroups;
+                if (!verifiedImport || currentVerified)
+                {
+                    _lastImport = import;
+                    _lastReadVerifiedImport = currentVerified;
+                    Volatile.Write(ref _lastRead, current.CanShare ? current : null);
+                }
                 return current;
             }
             finally { _gate.Release(); }

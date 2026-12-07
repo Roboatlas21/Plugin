@@ -396,6 +396,17 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
         await save();
         expectPins('group:Weather', 'group:Movies');
 
+        if (!emby) {
+            const active = await delaySave();
+            failOnRead = reads + 2;
+            const queued = save();
+            await nextTurn();
+            failOnRead = undefined;
+            active.gate.resolve();
+            await active.saving;
+            await queued;
+        }
+
         edit('group:News');
         const old = await delaySave();
         expectPins('group:News');

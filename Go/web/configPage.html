@@ -12522,6 +12522,8 @@
 
                     var fields = {};
                     var hostFields;
+                    var queue = defaultsState.pendingSaves || (defaultsState.pendingSaves = []);
+                    var previous = queue[queue.length - 1];
                     function checkVisit() {
                         if (visit !== defaultsState.guideGroups) {
                             throw new DOMException('Settings page changed before the save finished. Please save again.', 'AbortError');
@@ -12535,11 +12537,12 @@
                         edit.profile = Object.assign({}, defaultsState.profiles.global, {
                             liveTvSavedFilters: edit.profile.liveTvSavedFilters
                         });
+                        // A queued save rereads after the preceding write.
+                        if (previous) return config;
                         // Upstream rereads the configuration before the Go host collects its own controls.
                         return ApiClient.getPluginConfiguration(MoonfinConfig.pluginUniqueId).then(function(fresh) {
                             return fresh || config;
-                        }, function(error) {
-                            if (previous) throw error;
+                        }, function() {
                             return config;
                         });
                     }).then(function(config) {
@@ -12549,8 +12552,6 @@
                         }
                         return config;
                     });
-                    var queue = defaultsState.pendingSaves || (defaultsState.pendingSaves = []);
-                    var previous = queue[queue.length - 1];
                     queue.push(edit);
                     function save(results) {
                         checkVisit();

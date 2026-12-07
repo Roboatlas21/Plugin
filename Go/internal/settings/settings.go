@@ -229,7 +229,26 @@ func savedGlobalFilters(env M) []any {
 			return pins
 		}
 	}
-	return nil
+	// Older versions could persist pins on each device. Only use those lists
+	// until a canonical global list exists, including an explicitly empty one.
+	var legacy []any
+	seen := map[string]bool{}
+	for _, name := range Profiles[1:] {
+		profile, _ := env[name].(M)
+		if pins, valid := pinnedStrings(profile["liveTvSavedFilters"]); valid {
+			if legacy == nil {
+				legacy = []any{}
+			}
+			for _, raw := range pins {
+				pin := raw.(string)
+				if ValidSavedFilter(pin) && !seen[pin] {
+					legacy = append(legacy, pin)
+					seen[pin] = true
+				}
+			}
+		}
+	}
+	return legacy
 }
 
 func StoredSavedFilters(env M) []any {

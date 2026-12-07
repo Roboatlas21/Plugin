@@ -40,7 +40,8 @@ public sealed class LiveTvChannelGroupsService(
         var m3u = channels.Where(c => !IsNativeXtreamChannel(c.ExternalId)).ToArray();
         if (m3u.Length != 0)
         {
-            var snapshot = await _m3uReader.GetAsync(m3u.Select(c => c.ExternalId), import, ImportCurrent, ReadM3uAsync, token);
+            var snapshot = await _m3uReader.GetAsync(m3u.Select(c => c.ExternalId), import, ImportCurrent, ReadM3uAsync, token,
+                reuseVerifiedImport: true);
             snapshot.AddVisibleChannelsTo(result, m3u);
         }
         var xtream = channels.Where(c => IsNativeXtreamChannel(c.ExternalId)).ToArray();
@@ -107,37 +108,49 @@ public sealed class LiveTvChannelGroupsService(
         }
         // Read the imported M3U lineup instead of downloading the playlist again.
         // Jellyfin's tuner may refetch it even with caching enabled.
-        foreach (var host in configured.Where(host => IsM3u(host.Type)))
+        // Jellyfin derives M3U channel IDs from the playlist URL and stream URL, not the tuner ID.
+        // When two tuners share a playlist, an unreadable cache can hide a conflicting source.
+        foreach (var sources in configured.Where(host => IsM3u(host.Type)).GroupBy(host => host.Url, StringComparer.Ordinal))
         {
-            token.ThrowIfCancellationRequested();
-            try
+            var caches = new List<(string HostId, ImportedM3uChannel[] Channels)>();
+            foreach (var host in sources)
             {
-                if (string.IsNullOrEmpty(host.Id) || Path.GetFileName(host.Id) != host.Id)
+                token.ThrowIfCancellationRequested();
+                var channels = await ReadM3uCacheAsync(host, import, token);
+                if (channels == null)
                 {
                     result.MissingTuner = true;
-                    continue;
+                    caches.Clear();
+                    break;
                 }
-                var path = Path.Combine(config.ApplicationPaths.CachePath, host.Id + "_channels");
-                // Accept only caches written during the completed import.
-                if (import != null)
-                {
-                    var written = File.GetLastWriteTimeUtc(path);
-                    if (written < import.StartTimeUtc || written > import.EndTimeUtc)
-                    {
-                        result.MissingTuner = true;
-                        continue;
-                    }
-                }
-                var bytes = await File.ReadAllBytesAsync(path, token);
-                var channels = ReadImportedChannels(bytes);
-                foreach (var channel in channels)
-                    result.Add(0, host.Id, channel?.Id, channel?.ChannelGroup is { } group ? [group] : null);
+                caches.Add((host.Id, channels.Where(channel => result.IncludesVisibleId(channel?.Id)).ToArray()));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+
+            foreach (var (hostId, channels) in caches)
+            foreach (var channel in channels)
+                result.Add(0, hostId, channel?.Id, channel?.ChannelGroup is { } group ? [group] : null);
+        }
+    }
+
+    private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, TaskResult? import, CancellationToken token)
+    {
+        if (string.IsNullOrEmpty(host.Id) || Path.GetFileName(host.Id) != host.Id) return null;
+        var path = Path.Combine(config.ApplicationPaths.CachePath, host.Id + "_channels");
+        try
+        {
+            // Other Jellyfin operations can rewrite the cache without importing the lineup.
+            if (import != null)
             {
-                result.MissingTuner = true;
-                logger.LogDebug("Could not read the imported M3U lineup for tuner {HostId}", host.Id);
+                var written = File.GetLastWriteTimeUtc(path);
+                if (written < import.StartTimeUtc || written > import.EndTimeUtc) return null;
             }
+            var bytes = await File.ReadAllBytesAsync(path, token);
+            return ReadImportedChannels(bytes);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            logger.LogDebug("Could not read the imported M3U lineup for tuner {HostId}", host.Id);
+            return null;
         }
     }
 

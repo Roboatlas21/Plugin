@@ -23,6 +23,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
     private static readonly TimeSpan XtreamGuideWait = TimeSpan.FromSeconds(3);
+    private const int ProgrammeChannelBatchSize = 512;
 
     internal async Task<ChannelGroupResult> GetAsync(Guid userId, CancellationToken token)
     {
@@ -109,18 +110,42 @@ public sealed class LiveTvChannelGroupsService(
         if (channelIds.Length == 0) return [];
         var query = (InternalItemsQuery)Activator.CreateInstance(typeof(InternalItemsQuery), viewer.Value)!;
         query.IncludeItemTypes = [BaseItemKind.LiveTvProgram];
-        query.ChannelIds = channelIds;
         query.Limit = 1;
         query.EnableTotalRecordCount = false;
+        var largeLineup = channelIds.Length > ProgrammeChannelBatchSize;
+        var visibleIds = largeLineup ? channelIds.ToHashSet() : null;
+        IEnumerable<Guid[]> batches = largeLineup ? channelIds.Chunk(ProgrammeChannelBatchSize) : [channelIds];
 
         // Program categories come from tags on the programs, not the channels.
         var found = new List<string>();
         foreach (var (key, tag) in new[] { ("movies", "Movie"), ("series", "Series"), ("sports", "Sports"),
                                            ("news", "News"), ("kids", "Kids"), ("premiere", "Premiere") })
         {
-            token.ThrowIfCancellationRequested();
             query.Tags = [tag];
-            if (library.GetItemsResult(query).Items.Count != 0) found.Add(key);
+            if (visibleIds != null)
+            {
+                // A viewer-scoped probe can rule out an absent tag or find a visible match
+                // without putting the whole lineup into the SQL parameter list.
+                token.ThrowIfCancellationRequested();
+                query.ChannelIds = [];
+                var match = library.GetItemsResult(query).Items.FirstOrDefault();
+                if (match == null) continue;
+                if (visibleIds.Contains(match.ChannelId))
+                {
+                    found.Add(key);
+                    continue;
+                }
+            }
+
+            // A match outside the returned lineup says nothing about its visible channels.
+            foreach (var batch in batches)
+            {
+                token.ThrowIfCancellationRequested();
+                query.ChannelIds = batch;
+                if (library.GetItemsResult(query).Items.Count == 0) continue;
+                found.Add(key);
+                break;
+            }
         }
         return found.ToArray();
     }

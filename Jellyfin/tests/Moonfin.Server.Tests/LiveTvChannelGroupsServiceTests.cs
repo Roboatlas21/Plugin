@@ -98,6 +98,71 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Equal(["news"], result.ProgrammeCategories);
     }
 
+    [Fact]
+    public async Task LargeM3uLineupReturnsAllGroupsWithBoundedCategoryQueries()
+    {
+        const int channelCount = 100_000;
+        const int groupCount = 300;
+        var channels = Enumerable.Range(0, channelCount).Select(i => Channel($"m3u_{i}")).ToArray();
+        var probes = 0;
+        var service = Service(_ => channels, programmes: query =>
+        {
+            probes++;
+            Assert.Empty(query.ChannelIds);
+            return query.Tags.Contains("News") ? [new LiveTvProgram { ChannelId = channels[^1].Id }] : [];
+        });
+        var cachePath = Path.Combine(_cache.FullName, "first_channels");
+        await using (var cache = File.Create(cachePath))
+        {
+            await JsonSerializer.SerializeAsync(cache, channels.Select((channel, index) => new
+            {
+                Id = channel.ExternalId,
+                ChannelGroup = $"Group {index % groupCount}"
+            }));
+        }
+        File.SetLastWriteTimeUtc(cachePath, _start.AddMinutes(1));
+
+        var result = await service.GetAsync(_viewer, default);
+
+        Assert.False(result.Partial);
+        Assert.Equal(channelCount, result.Channels.Length);
+        Assert.Equal(channelCount, result.Groups.Count);
+        Assert.Equal(groupCount, result.Groups.Values.SelectMany(groups => groups).Distinct().Count());
+        Assert.Equal(["news"], Assert.IsType<string[]>(result.ProgrammeCategories));
+        Assert.Equal(6, probes);
+    }
+
+    [Fact]
+    public async Task LargeLineupChecksOnlyVisibleChannelsWhenFirstMatchIsHidden()
+    {
+        var visible = Enumerable.Range(0, 513).Select(i => Channel($"visible_{i}")).ToArray();
+        var hidden = Channel("hidden");
+        var visibleIds = visible.Select(channel => channel.Id).ToHashSet();
+        var scopedQueries = new List<string>();
+        var service = Service(_ => [hidden, .. visible], includeInDtos: channel => channel.Id != hidden.Id,
+            programmes: query =>
+            {
+                var tag = Assert.Single(query.Tags);
+                if (query.ChannelIds.Count == 0)
+                {
+                    return tag is "Sports" or "News" ? [new LiveTvProgram { ChannelId = hidden.Id }] : [];
+                }
+
+                scopedQueries.Add(tag);
+                Assert.InRange(query.ChannelIds.Count, 1, 512);
+                Assert.All(query.ChannelIds, id => Assert.Contains(id, visibleIds));
+                return tag == "Sports" && query.ChannelIds.Contains(visible[^1].Id)
+                    ? [new LiveTvProgram { ChannelId = visible[^1].Id }]
+                    : [];
+            });
+
+        var result = await service.GetAsync(_viewer, default);
+
+        Assert.Equal(visible.Length, result.Channels.Length);
+        Assert.Equal(["sports"], Assert.IsType<string[]>(result.ProgrammeCategories));
+        Assert.Equal(["Sports", "Sports", "News", "News"], scopedQueries);
+    }
+
     [Theory]
     [InlineData(null, null)]
     [InlineData(TaskCompletionStatus.Completed, null)]

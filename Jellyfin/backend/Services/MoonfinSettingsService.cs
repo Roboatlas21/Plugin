@@ -521,10 +521,12 @@ public class MoonfinSettingsService
             var settings = ReadSettingsWithRecovery(filePath, throwIfUnreadable: true) ?? new MoonfinUserSettings();
             var storedSavedFilters = settings.Global?.LiveTvSavedFilters?.ToList();
             // Explicit Merge restores selected managed pins without making them permanent.
-            if (mergeAdminGuidePins && profile.LiveTvSavedFilters != null)
-                settings.LiveTvSavedFilterExclusions?.RemoveAll(profile.LiveTvSavedFilters.Contains);
+            var managedPins = mergeAdminGuidePins ? profile.LiveTvSavedFilters : null;
+            if (managedPins != null)
+                settings.LiveTvSavedFilterExclusions?.RemoveAll(managedPins.Contains);
             // Full-profile saves must not mutate the shared shortcut list.
             profile.LiveTvSavedFilters = null;
+            var managedPinsOnly = managedPins != null && !HasAnyProfileValues(profile);
 
             if (settings.NeedsMigration)
             {
@@ -601,7 +603,7 @@ public class MoonfinSettingsService
             var serialized = JsonSerializer.Serialize(settings, _jsonOptions);
             AtomicFile.WriteAllText(filePath, serialized);
             saved = settings;
-            saveGeneration = savedFilterChange == null || profile.HideWatchedInRecentRows.HasValue
+            saveGeneration = (savedFilterChange == null && !managedPinsOnly) || profile.HideWatchedInRecentRows.HasValue
                 ? NextSaveGeneration(userId) : (long?)null;
         }
         finally
@@ -1429,6 +1431,7 @@ public class MoonfinSettingsService
                 {
                     layer = Overlay(layer, own);
                 }
+                if (layer != null) layer.LiveTvSavedFilters = null;
             }
 
             if (layer == null || !HasAnyProfileValues(layer))

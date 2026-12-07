@@ -218,6 +218,36 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     }
 
     [Fact]
+    public async Task MergingOnlyManagedPinsDoesNotSyncUnrelatedWatchedPreferences()
+    {
+#if MOONFIN_EMBY_TESTS
+        var service = _service;
+#else
+        var provider = RecordingHostProxy.Create<IServiceProvider>((_, _) => null);
+        var service = new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path, provider);
+#endif
+        var profiles = new MoonfinUserSettings
+        {
+            Global = new() { HideWatchedInRecentRows = false, LiveTvSavedFilters = [] },
+            Desktop = new() { HideWatchedInRecentRows = false },
+            Tv = new() { HideWatchedInRecentRows = true },
+            LiveTvSavedFilterExclusions = ["group:Sports"],
+        };
+        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(profiles));
+        var calls = 0;
+        service.BeforeNativeSyncWaitForTesting = _ => calls++;
+        var config = Defaults("group:Sports");
+
+        Assert.Equal(1, await service.MergeDefaultsAsync(config, ["global"], ["liveTvSavedFilters"], [_user]));
+        Assert.Equal(0, calls);
+        Assert.Equal(["group:Sports"], Pins((await Read())!, config));
+
+        config.DefaultUserSettings!.HideWatchedInRecentRows = true;
+        Assert.Equal(1, await service.MergeDefaultsAsync(config, ["global"], ["hideWatchedInRecentRows"], [_user]));
+        Assert.True(calls > 0);
+    }
+
+    [Fact]
     public async Task ReplacingGlobalSettingsWithoutPinsPreventsReimport()
     {
         const string pin = "group:Sports";

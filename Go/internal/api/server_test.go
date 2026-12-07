@@ -456,6 +456,12 @@ func TestAdminGuidePinsRespectTheByteLimitAcrossConfigurationAndProfiles(t *test
 	wantValue(t, s.saveJSON(t.Context(), keyConfig, legacy), nil)
 	id := Identity{UserID: userMain.user, ProfileID: userMain.profileID}
 	wantValue(t, s.saveJSON(t.Context(), settingsKey(id), M{"global": legacy["DefaultUserSettings"]}), nil)
+	legacy["PublicServerUrl"] = "https://moonbase.example"
+	saveConfig(t, s, legacy)
+	saved, err := s.loadPageConfig(t.Context())
+	wantValue(t, err, nil)
+	wantValue(t, saved["PublicServerUrl"], legacy["PublicServerUrl"])
+	wantValue(t, len(saved["DefaultUserSettings"].(M)["liveTvSavedFilters"].([]any)), 0)
 	postGuideSettings(t, s, adminMain, "/Moonfin/Admin/Configuration", legacy, 400)
 	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/tv", guideEdit("remove", tooLong), 400)
 	assertResolvedGuidePins(t, s, userMain, nil)

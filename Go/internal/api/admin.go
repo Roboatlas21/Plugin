@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,7 +164,7 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 			}
 			for _, pin := range pins {
 				key, ok := pin.(string)
-				if !ok || !settings.ValidSavedFilter(key) {
+				if !ok {
 					writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut %q. Use a group or category key of up to 1,024 bytes.", key))
 					return
 				}
@@ -190,6 +191,21 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 	}
 	defaults, _ := body["DefaultUserSettings"].(M)
 	previousDefaults, _ := saved["DefaultUserSettings"].(M)
+	if pins, ok := defaults["liveTvSavedFilters"].([]any); ok {
+		previousPins, _ := previousDefaults["liveTvSavedFilters"].([]any)
+		// Already-stored invalid keys have no effect on the guide and can be dropped.
+		valid := make([]any, 0, len(pins))
+		for _, pin := range pins {
+			key := pin.(string) // Non-string values were rejected above.
+			if settings.ValidSavedFilter(key) {
+				valid = append(valid, key)
+			} else if !slices.Contains(previousPins, pin) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut %q. Use a group or category key of up to 1,024 bytes.", key))
+				return
+			}
+		}
+		defaults["liveTvSavedFilters"] = valid
+	}
 	if !settings.ValidAdminPinCapacity(defaults["liveTvSavedFilters"], previousDefaults["liveTvSavedFilters"]) {
 		writeError(w, http.StatusBadRequest, "Configure at most 1,000 shared guide pins.")
 		return

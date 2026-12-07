@@ -26,6 +26,14 @@ internal static class GuidePinRules
     internal static List<string> AdminPins(List<string>? global) =>
         global?.Where(ValidKey).Distinct().ToList() ?? new List<string>();
 
+    internal static void ValidateAdminPins(List<string>? proposed, List<string>? previous)
+    {
+        if (proposed is not { Count: > MaxStoredKeys }) return;
+        var pins = AdminPins(proposed);
+        if (pins.Count > MaxStoredKeys && !new HashSet<string>(pins, StringComparer.Ordinal).SetEquals(AdminPins(previous)))
+            throw new ArgumentException("Configure at most 1,000 shared guide pins.");
+    }
+
     internal static List<string> EffectivePins(
         List<string> defaults, List<string>? exclusions, List<string>? personal)
     {

@@ -188,6 +188,12 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 		storageFailed(w, r, err)
 		return
 	}
+	defaults, _ := body["DefaultUserSettings"].(M)
+	previousDefaults, _ := saved["DefaultUserSettings"].(M)
+	if !settings.ValidAdminPinCapacity(defaults["liveTvSavedFilters"], previousDefaults["liveTvSavedFilters"]) {
+		writeError(w, http.StatusBadRequest, "Configure at most 1,000 shared guide pins.")
+		return
+	}
 	for _, k := range secretConfigKeys {
 		if body[k] == secretMask {
 			body[k] = saved[k]

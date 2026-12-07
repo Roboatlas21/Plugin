@@ -4,6 +4,7 @@ using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Moonfin.Games;
+using Moonfin.LiveTv;
 using Moonfin.Server.Services;
 
 namespace Moonfin.Server;
@@ -96,6 +97,9 @@ public class MoonfinPlugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <inheritdoc />
     public override void UpdateConfiguration(BasePluginConfiguration configuration)
     {
+        if (configuration is PluginConfiguration proposed)
+            GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration.DefaultUserSettings?.LiveTvSavedFilters);
+
         if (_webhookSecretFailed)
         {
             // Startup failed, most likely on transient I/O. A save is a good moment to retry.

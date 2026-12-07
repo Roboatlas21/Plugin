@@ -188,13 +188,12 @@ public sealed class LiveTvChannelGroupsService(
         private readonly ITaskManager _tasks;
         private readonly object _lock = new();
         private long _generation;
-        private int _running;
+        private DateTime _startedAtUtc;
 
         public GuideImportTracker(ITaskManager tasks)
         {
             _tasks = tasks;
             tasks.TaskExecuting += OnTaskExecuting;
-            tasks.TaskCompleted += OnTaskCompleted;
         }
 
         public (long Generation, long CompletedAt)? Current()
@@ -202,8 +201,13 @@ public sealed class LiveTvChannelGroupsService(
             lock (_lock)
             {
                 var import = _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == "RefreshGuide");
-                if (_running > 0 || (import != null && import.State != TaskState.Idle)) return null;
-                return (_generation, import?.LastExecutionResult?.EndTimeUtc.Ticks ?? 0);
+                if (import == null) return (_generation, 0);
+                if (import.State != TaskState.Idle) return null;
+                var result = import.LastExecutionResult;
+                // Jellyfin records the execution start after raising TaskExecuting and may publish
+                // the result without raising TaskCompleted if writing its task history fails.
+                if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return null;
+                return (_generation, result?.EndTimeUtc.Ticks ?? 0);
             }
         }
 
@@ -213,25 +217,11 @@ public sealed class LiveTvChannelGroupsService(
             lock (_lock)
             {
                 _generation++;
-                _running++;
+                _startedAtUtc = DateTime.UtcNow;
             }
         }
 
-        private void OnTaskCompleted(object? sender, TaskCompletionEventArgs args)
-        {
-            if (args.Task.ScheduledTask.Key != "RefreshGuide") return;
-            lock (_lock)
-            {
-                _generation++;
-                if (_running > 0) _running--;
-            }
-        }
-
-        public void Dispose()
-        {
-            _tasks.TaskExecuting -= OnTaskExecuting;
-            _tasks.TaskCompleted -= OnTaskCompleted;
-        }
+        public void Dispose() => _tasks.TaskExecuting -= OnTaskExecuting;
     }
 
     private sealed record ImportedM3uChannel(string? Id, string? ChannelGroup);

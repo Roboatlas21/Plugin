@@ -40,6 +40,19 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         _service.ResolveProfile(user, "tv", config).LiveTvSavedFilters;
 
     [Fact]
+    public void SharedPinCapacityLeavesRoomToInitializeAnEmptyGuide()
+    {
+        var boundary = Enumerable.Range(0, GuidePinRules.MaxStoredKeys).Select(i => $"group:{i}").ToList();
+        var oversized = new List<string>(boundary) { "group:Overflow" };
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(oversized, null));
+        GuidePinRules.ValidateAdminPins(oversized, oversized);
+        GuidePinRules.ValidateAdminPins(boundary, oversized);
+        var initialized = GuidePinRules.Apply("initializeIfAbsent", null, [], boundary, null, null);
+        Assert.Empty(initialized!.Value.Personal);
+        Assert.Equal(boundary, initialized.Value.Exclusions);
+    }
+
+    [Fact]
     public async Task PinSaveReturnsCommittedPinsWhenTheFileCannotBeReadAfterWriting()
     {
 #if MOONFIN_EMBY_TESTS

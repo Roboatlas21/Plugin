@@ -263,6 +263,29 @@ func AdminSavedFilters(raw any) []any {
 	return pins
 }
 
+// ValidAdminPinCapacity permits unchanged legacy lists while preventing a new list
+// that is too large for a viewer to initialize with no personal pins.
+func ValidAdminPinCapacity(proposed, previous any) bool {
+	list, _ := proposed.([]any)
+	if len(list) <= maxSavedFilterKeys {
+		return true
+	}
+	pins := AdminSavedFilters(list)
+	if len(pins) <= maxSavedFilterKeys {
+		return true
+	}
+	old := AdminSavedFilters(previous)
+	if len(pins) != len(old) {
+		return false
+	}
+	for _, pin := range pins {
+		if !slices.Contains(old, pin) {
+			return false
+		}
+	}
+	return true
+}
+
 // EffectiveSavedFilters resolves current admin defaults and each user's customizations.
 func EffectiveSavedFilters(env M, defaults any) []any {
 	pins := AdminSavedFilters(defaults)

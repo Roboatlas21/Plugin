@@ -462,6 +462,23 @@ func TestAdminGuidePinsRespectTheByteLimitAcrossConfigurationAndProfiles(t *test
 	saveConfig(t, s, M{"DefaultUserSettings": M{"liveTvSavedFilters": []any{}}})
 }
 
+func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
+	s := newTestServer()
+	pins := make([]any, 1_001)
+	for i := range pins {
+		pins[i] = fmt.Sprintf("group:%d", i)
+	}
+	config := func(pins []any) M { return M{"DefaultUserSettings": M{"liveTvSavedFilters": pins}} }
+	path := "/Moonfin/Admin/Configuration"
+	postGuideSettings(t, s, adminMain, path, config(pins), http.StatusBadRequest)
+	wantValue(t, s.saveJSON(t.Context(), keyConfig, config(pins)), nil)
+	saveConfig(t, s, config(pins))
+	saveConfig(t, s, config(pins[:1_000]))
+	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/global",
+		M{"profile": M{}, "liveTvSavedFilterChange": M{"action": "initializeIfAbsent", "filters": []string{}}}, http.StatusOK)
+	assertResolvedGuidePins(t, s, userMain, nil)
+}
+
 func TestWatchPartySubtitlesBelongToTheirHost(t *testing.T) {
 	s := newTestServer()
 	const path = "/Moonfin/WatchParty/31366623-4606-488f-b5c0-c837c80d0227"

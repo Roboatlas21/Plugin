@@ -27,15 +27,15 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private int _calls;
     private bool _tunerReady;
     private Action? _beginImport;
-    private Action? _finishImport;
 
     public void Dispose() { _pending.TrySetResult([]); _cache.Delete(true); }
     private static LiveTvChannel Channel(string id) => new() { Id = Guid.NewGuid(), ExternalId = id, ServiceName = "Emby" };
     private static List<ChannelInfo> Stations(string group) => [new() { Id = "xtream_42", TunerHostId = "native", ChannelGroup = group }];
-    private void WriteCache(string group, int minute) {
+    private void WriteCache(string group, int minute) => WriteCache(group, _start.AddMinutes(minute));
+    private void WriteCache(string group, DateTime writtenAt) {
         var path = Path.Combine(_cache.FullName, "first_channels");
         File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new[] { new { Id = _m3u.ExternalId, ChannelGroup = group } }));
-        File.SetLastWriteTimeUtc(path, _start.AddMinutes(minute));
+        File.SetLastWriteTimeUtc(path, writtenAt);
     }
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
@@ -69,8 +69,6 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             {
                 if (method.Name == "add_TaskExecuting")
                     _beginImport = () => ((EventHandler<GenericEventArgs<IScheduledTaskWorker>>)args![0]!)(null, new(worker));
-                else if (method.Name == "add_TaskCompleted")
-                    _finishImport = () => ((EventHandler<TaskCompletionEventArgs>)args![0]!)(null, new(worker, _import));
                 else if (method.Name == "get_ScheduledTasks")
                     return hasImport ? new[] { worker } : Array.Empty<IScheduledTaskWorker>();
                 return null;
@@ -244,7 +242,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task IdleWorkerCannotConfirmThePreviousImportWhileCompletionIsPending()
+    public async Task IdleWorkerRequiresANewResultEvenWithoutACompletionEvent()
     {
         BaseItem[] visible = [_native];
         using var service = Service(_ => visible);
@@ -260,9 +258,9 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Empty(during.Groups);
         Assert.Equal(_m3u.Id.ToString("N"), Assert.Single(during.UnresolvedChannelIds!));
 
-        _import.StartTimeUtc = _import.EndTimeUtc;
-        _import.EndTimeUtc = _start.AddMinutes(10);
-        _finishImport!();
+        _import.StartTimeUtc = DateTime.UtcNow;
+        _import.EndTimeUtc = _import.StartTimeUtc.AddSeconds(2);
+        WriteCache("Sports", _import.StartTimeUtc.AddSeconds(1));
         var after = await service.GetAsync(_viewer, default);
         Assert.False(after.Partial);
         Assert.Equal("Sports", Assert.Single(after.Groups[_m3u.Id.ToString("N")]));

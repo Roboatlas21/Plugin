@@ -17,6 +17,7 @@ using MediaBrowser.Model.Serialization;
 using Moonfin.Bookmarks;
 using Moonfin.Calendar;
 using Moonfin.Games;
+using Moonfin.LiveTv;
 using Moonfin.MiniGames;
 using Moonfin.Pin;
 using Moonfin.Romm;
@@ -98,6 +99,9 @@ namespace Emby.Plugins.Moonfin
         /// </summary>
         public override void UpdateConfiguration(MediaBrowser.Model.Plugins.BasePluginConfiguration configuration)
         {
+            if (configuration is PluginConfiguration proposed)
+                GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration?.DefaultUserSettings?.LiveTvSavedFilters);
+
             var oldUrl = Configuration?.PublicServerUrl;
             var oldGames = GamesSignature(Configuration);
             var oldHideWatched = HideWatchedDefaults(Configuration);

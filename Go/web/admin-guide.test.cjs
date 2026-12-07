@@ -428,13 +428,14 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
 
         if (!emby) {
             const active = await delaySave();
-            failOnRead = reads + 2;
+            const readsBeforeQueue = reads;
             const queued = save();
             await nextTurn();
-            failOnRead = undefined;
+            assert.equal(reads, readsBeforeQueue + 1);
             active.gate.resolve();
             await active.saving;
             await queued;
+            assert.equal(reads, readsBeforeQueue + 2);
         }
 
         edit('group:News');

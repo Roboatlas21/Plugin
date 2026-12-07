@@ -706,6 +706,7 @@ func (s *Server) handleCopySettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, M{"error": "That user has no saved Moonfin settings"})
 		return
 	}
+	settings.NormalizeStoredSavedFilters(env)
 	copies := map[string]M{}
 	for _, p := range profiles {
 		profile, _ := env[p].(M)
@@ -815,6 +816,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusNotFound, M{"error": "No settings found"})
 		return
 	}
+	settings.NormalizeStoredSavedFilters(env)
 	writeJSON(w, http.StatusOK, env)
 }
 

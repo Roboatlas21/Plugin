@@ -1287,6 +1287,48 @@ func TestCopySettingsBetweenProfiles(t *testing.T) {
 	}
 }
 
+func TestAdminCanPreviewAndCopyLegacyDeviceGuidePins(t *testing.T) {
+	s := newTestServer()
+	postGuideSettings(t, s, adminMain, "/Moonfin/Settings/Profile/global", M{"profile": M{"theme": "dark"}}, 200)
+	postGuideSettings(t, s, other, "/Moonfin/Settings/Profile/global", guideEdit("add", "group:Old"), 200)
+	var index []indexEntry
+	_, err := s.loadJSON(t.Context(), keyIndex, &index)
+	wantValue(t, err, nil)
+	target, ok := adminTargets([]string{"2~20"})
+	wantValue(t, ok, true)
+	source, status, _ := oneEntry(index, target)
+	wantValue(t, status, 0)
+	legacy := M{"global": M{"theme": "dark"}, "tv": M{
+		"subtitleMode": "always", "liveTvSavedFilters": []any{"group:News"},
+	}}
+	wantValue(t, s.saveJSON(t.Context(), source.key(), legacy), nil)
+
+	preview := func() M {
+		t.Helper()
+		code, env := call(t, s, adminMain, "GET", "/Moonfin/Settings/2~20", "", nil)
+		wantValue(t, code, 200)
+		return env
+	}
+	query := M{"includeLiveTvSavedFilters": true}
+	copyPins := func() {
+		t.Helper()
+		request := M{"fromUserId": "2~20", "toUserIds": []string{"4"},
+			"profiles": []string{"global"}, "keys": []string{"liveTvSavedFilters"}}
+		wantValue(t, postGuideSettings(t, s, adminMain, "/Moonfin/Admin/CopySettings", request, 200)["usersAffected"], 1.0)
+	}
+	shown := preview()
+	wantValue(t, shown["global"].(M)["liveTvSavedFilters"], []any{"group:News"})
+	wantValue(t, shown["tv"], M{"subtitleMode": "always"})
+	copyPins()
+	assertResolvedGuidePins(t, s, other, query, "group:News")
+
+	legacy["global"].(M)["liveTvSavedFilters"] = []any{}
+	wantValue(t, s.saveJSON(t.Context(), source.key(), legacy), nil)
+	wantValue(t, preview()["global"].(M)["liveTvSavedFilters"], []any{})
+	copyPins()
+	assertResolvedGuidePins(t, s, other, query)
+}
+
 func TestPinAwareDevicesSeeAdminCopiesAndResets(t *testing.T) {
 	s := newTestServer()
 	const path = "/Moonfin/Settings/Profile/global"

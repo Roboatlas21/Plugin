@@ -260,6 +260,11 @@ func StoredSavedFilters(env M) []any {
 	return []any{}
 }
 
+// NormalizeStoredSavedFilters presents legacy device pins as the global setting used by current profiles.
+func NormalizeStoredSavedFilters(env M) {
+	preserveSavedFilters(env, savedGlobalFilters(env))
+}
+
 // An explicit admin Merge restores managed pins without making them personal.
 func MergeAdminSavedFilters(env M, raw any) {
 	selected, ok := pinnedStrings(raw)

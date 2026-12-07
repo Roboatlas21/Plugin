@@ -53,6 +53,7 @@ internal static class GuidePinRules
         if (action == "initializeIfAbsent" && personal != null) return null;
         personal = personal?.ToList() ?? new List<string>();
         exclusions = exclusions?.ToList() ?? new List<string>();
+        var previousTotal = personal.Count + exclusions.Count;
         if (action == "initializeIfAbsent")
         {
             foreach (var pin in filters!)
@@ -71,7 +72,11 @@ internal static class GuidePinRules
             personal.RemoveAll(pin => pin == filter);
             if (defaults?.Contains(filter!) == true && !exclusions.Contains(filter!)) exclusions.Add(filter!);
         }
-        if (personal.Count + exclusions.Count > MaxStoredKeys) throw new GuidePinLimitException();
+        var storedTotal = personal.Count + exclusions.Count;
+        var exceedsLimit = action == "initializeIfAbsent"
+            ? personal.Count > MaxStoredKeys || exclusions.Count > MaxStoredKeys
+            : storedTotal > MaxStoredKeys && storedTotal > previousTotal;
+        if (exceedsLimit) throw new GuidePinLimitException();
         return (personal, exclusions);
     }
 }

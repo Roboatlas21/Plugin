@@ -2839,6 +2839,8 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
 
     function loadConfig(view) {
         var visit = ++guideGroupsVisit;
+        availableDefaultGuideGroups = [];
+        defaultGuideGroupsMessage = 'Loading available groups…';
         loading.show();
         ApiClient.getPluginConfiguration(PluginUniqueId).then(function (config) {
             view.querySelector('#EnableSettingsSync').checked = config.EnableSettingsSync;

@@ -245,9 +245,17 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     [Fact]
     public async Task RewritingTheTunerCacheDoesNotReplaceGroupsFromTheCompletedImport()
     {
-        using var service = Service(_ => [_m3u]);
+        var other = Channel("m3u_other");
+        using var service = Service(viewer => viewer == _viewer ? [_m3u] : [other], configuredTuners:
+        [
+            new() { Id = "first", Type = "m3u", Url = "https://news.example/channels.m3u" },
+            new() { Id = "second", Type = "m3u", Url = "https://other.example/channels.m3u" },
+        ]);
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(1));
         var id = _m3u.Id.ToString("N");
         Assert.Equal("News", Assert.Single((await service.GetAsync(_viewer, default)).Groups[id]));
+        var anotherViewer = Guid.NewGuid();
+        Assert.Equal("Movies", Assert.Single((await service.GetAsync(anotherViewer, default)).Groups[other.Id.ToString("N")]));
 
         // Channel mapping can rewrite the cache without importing that lineup.
         WriteCache("Sports", 6);

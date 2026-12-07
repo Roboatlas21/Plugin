@@ -483,6 +483,27 @@ func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
 	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/global",
 		M{"profile": M{}, "liveTvSavedFilterChange": M{"action": "initializeIfAbsent", "filters": []string{}}}, http.StatusOK)
 	assertResolvedGuidePins(t, s, userMain, nil)
+	profilePath := "/Moonfin/Settings/Profile/global"
+	postGuideSettings(t, s, other, profilePath, guideEdit("initializeIfAbsent", []string{"group:Personal", "group:Other"}), http.StatusOK)
+	assertResolvedGuidePins(t, s, other, nil, "group:Personal", "group:Other")
+	postGuideSettings(t, s, other, profilePath, guideEdit("remove", "group:Other"), http.StatusOK)
+	postGuideSettings(t, s, other, profilePath, guideEdit("remove", "group:Other"), http.StatusOK)
+	postGuideSettings(t, s, other, profilePath, guideEdit("add", "group:New"), http.StatusBadRequest)
+	assertResolvedGuidePins(t, s, other, nil, "group:Personal")
+}
+
+func TestAdminConfigurationRemovesOnlyMalformedPinsAlreadyStored(t *testing.T) {
+	s := newTestServer()
+	malformed := M{"legacy": []any{"value"}}
+	config := func(pins ...any) M { return M{"DefaultUserSettings": M{"liveTvSavedFilters": pins}} }
+	wantValue(t, s.saveJSON(t.Context(), keyConfig, config("group:News", malformed)), nil)
+	postGuideSettings(t, s, adminMain, "/Moonfin/Admin/Configuration",
+		config("group:News", malformed, M{"new": true}), http.StatusBadRequest)
+	saveConfig(t, s, config("group:News", malformed))
+	saved, err := s.loadPageConfig(t.Context())
+	wantValue(t, err, nil)
+	wantValue(t, len(saved["DefaultUserSettings"].(M)["liveTvSavedFilters"].([]any)), 1)
+	assertResolvedGuidePins(t, s, other, nil, "group:News")
 }
 
 func TestStoredDeviceGuidePinsMigrateOnAnUnrelatedSave(t *testing.T) {

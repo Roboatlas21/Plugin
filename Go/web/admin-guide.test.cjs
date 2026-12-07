@@ -98,13 +98,18 @@ test('Jellyfin retries incomplete discovery and ignores a late reply after reope
 
 test('Emby preserves saved groups during discovery and ignores replies from earlier visits', async () => {
     let reply;
+    const pendingConfig = deferred();
     const context = vm.createContext({
-        guideGroupsVisit: 0, availableDefaultGuideGroups: [], defaultGuideGroupsMessage: '', defaultGuideCategories: [],
+        guideGroupsVisit: 0, availableDefaultGuideGroups: ['Previous'], defaultGuideGroupsMessage: 'Old message', defaultGuideCategories: [],
         defaultsState: { active: 'global', profiles: { global: { liveTvSavedFilters: ['group:News'] } } },
-        ApiClient: { getUrl: path => path, ajax: () => reply }, esc: s => s,
+        ApiClient: { getUrl: path => path, ajax: () => reply, getPluginConfiguration: () => pendingConfig.promise }, esc: s => s,
+        PluginUniqueId: '', loading: { show() {} }, reportConfigError() {},
     });
-    vm.runInContext(['renderDefaultGuideGroups', 'discoverDefaultGuideGroups']
+    vm.runInContext(['loadConfig', 'renderDefaultGuideGroups', 'discoverDefaultGuideGroups']
         .map(name => pageFunction(embyPage, name)).join('\n'), context);
+    context.loadConfig({});
+    assert.equal(context.availableDefaultGuideGroups.length, 0);
+    assert.match(context.defaultGuideGroupsMessage, /Loading/);
     function visit(response) {
         reply = response;
         const root = { innerHTML: '', querySelectorAll: () => [] };

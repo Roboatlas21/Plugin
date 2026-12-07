@@ -48,6 +48,7 @@ namespace Moonfin.LiveTv
 
     internal sealed class ChannelGroupSnapshot
     {
+        internal const int MaxSharedChannels = 100_000;
         private const int MaxGroupsPerChannel = 256;
         private readonly HashSet<string> _visibleIds;
         private readonly Dictionary<string, (int Adapter, string? HostId, string ExternalId, HashSet<string> Groups)> _channels =
@@ -71,7 +72,9 @@ namespace Moonfin.LiveTv
 
         public bool Covers(IEnumerable<string> visibleIds) => _visibleIds.IsSupersetOf(visibleIds);
 
-        public bool CanShare => _visibleIds.Count <= 100_000;
+        public int ChannelCount => _visibleIds.Count;
+
+        public bool CanShare => ChannelCount <= MaxSharedChannels;
 
         public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
 
@@ -140,9 +143,11 @@ namespace Moonfin.LiveTv
     {
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
         private readonly HashSet<string> _conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Queue<ChannelGroupSnapshot> _verifiedReads = new();
         private ChannelGroupSnapshot? _lastRead;
         private (long Generation, long CompletedAt)? _lastImport;
-        private bool _lastReadVerifiedImport;
+        private (long Generation, long CompletedAt)? _verifiedImport;
+        private int _verifiedChannelCount;
 
         public async Task<ChannelGroupSnapshot> GetAsync(
             IEnumerable<string> visibleIds, (long Generation, long CompletedAt)? import, Func<bool> importCurrent,
@@ -154,22 +159,36 @@ namespace Moonfin.LiveTv
             {
                 token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
-                var verifiedImport = reuseVerifiedImport && _lastReadVerifiedImport && _lastImport == import;
-                if (_lastRead != null && _lastImport == import && (_lastRead != previous || verifiedImport) && _lastRead.Covers(visibleIds))
+                if (reuseVerifiedImport)
+                {
+                    if (_verifiedImport != import)
+                    {
+                        _verifiedReads.Clear();
+                        _verifiedChannelCount = 0;
+                        _verifiedImport = import;
+                    }
+                    var verified = _verifiedReads.FirstOrDefault(snapshot => snapshot.Covers(visibleIds));
+                    if (verified != null) return verified;
+                }
+                if (_lastRead != null && _lastRead != previous && _lastImport == import && _lastRead.Covers(visibleIds))
                     return _lastRead;
                 var current = new ChannelGroupSnapshot(visibleIds);
                 await read(current, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
                 current.UpdateConflicts(_conflicts);
-                // Keep the verified lineup when a newer cache rewrite cannot be attributed to this import.
+                // Retain several known lineups without increasing the shared channel budget.
                 var currentVerified = reuseVerifiedImport && import is { CompletedAt: > 0 } && current.CanShare && current.HasVerifiedGroups;
-                if (!verifiedImport || currentVerified)
+                if (currentVerified)
                 {
-                    _lastImport = import;
-                    _lastReadVerifiedImport = currentVerified;
-                    Volatile.Write(ref _lastRead, current.CanShare ? current : null);
+                    while (_verifiedReads.Count >= 8 || _verifiedChannelCount + current.ChannelCount > ChannelGroupSnapshot.MaxSharedChannels)
+                        _verifiedChannelCount -= _verifiedReads.Dequeue().ChannelCount;
+                    _verifiedReads.Enqueue(current);
+                    _verifiedChannelCount += current.ChannelCount;
                 }
+                _lastImport = import;
+                var share = currentVerified || _verifiedChannelCount + current.ChannelCount <= ChannelGroupSnapshot.MaxSharedChannels;
+                Volatile.Write(ref _lastRead, share ? current : null);
                 return current;
             }
             finally { _gate.Release(); }

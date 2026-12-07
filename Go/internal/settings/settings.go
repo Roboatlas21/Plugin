@@ -289,20 +289,22 @@ func ValidAdminPinCapacity(proposed, previous any) bool {
 	if len(list) <= maxSavedFilterKeys {
 		return true
 	}
-	pins := AdminSavedFilters(list)
+	pins := adminPinSet(list)
 	if len(pins) <= maxSavedFilterKeys {
 		return true
 	}
-	old := AdminSavedFilters(previous)
-	if len(pins) != len(old) {
-		return false
-	}
-	for _, pin := range pins {
-		if !slices.Contains(old, pin) {
-			return false
+	old, _ := previous.([]any)
+	return maps.Equal(pins, adminPinSet(old))
+}
+
+func adminPinSet(list []any) map[string]struct{} {
+	pins := map[string]struct{}{}
+	for _, raw := range list {
+		if pin, ok := raw.(string); ok && ValidSavedFilter(pin) {
+			pins[pin] = struct{}{}
 		}
 	}
-	return true
+	return pins
 }
 
 // EffectiveSavedFilters resolves current admin defaults and each user's customizations.
@@ -351,6 +353,7 @@ func ApplySavedFilterChange(env M, change SavedFilterChange) error {
 	if !ok {
 		excluded = []any{}
 	}
+	previousTotal := len(personal) + len(excluded)
 	switch change.Action {
 	case "initializeIfAbsent":
 		for _, pin := range change.Filters {
@@ -375,8 +378,17 @@ func ApplySavedFilterChange(env M, change SavedFilterChange) error {
 			excluded = append(excluded, change.Filter)
 		}
 	}
-	if len(personal)+len(excluded) > maxSavedFilterKeys {
-		return ErrSavedFilterLimit
+	storedTotal := len(personal) + len(excluded)
+	switch change.Action {
+	case "initializeIfAbsent":
+		// Automatic exclusions preserve the viewer's existing lineup during first sync.
+		if len(personal) > maxSavedFilterKeys || len(excluded) > maxSavedFilterKeys {
+			return ErrSavedFilterLimit
+		}
+	default:
+		if storedTotal > maxSavedFilterKeys && storedTotal > previousTotal {
+			return ErrSavedFilterLimit
+		}
 	}
 	global, ok := env["global"].(M)
 	if !ok {

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,17 +156,9 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 	if d, ok := body["DefaultUserSettings"].(M); ok {
 		defaults := settings.Clean(d)
 		if raw := defaults["liveTvSavedFilters"]; raw != nil {
-			pins, ok := raw.([]any)
-			if !ok {
+			if _, ok := raw.([]any); !ok {
 				writeError(w, http.StatusBadRequest, "Expected a list of saved Live TV filters")
 				return
-			}
-			for _, pin := range pins {
-				key, ok := pin.(string)
-				if !ok {
-					writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut %q. Use a group or category key of up to 1,024 bytes.", key))
-					return
-				}
 			}
 		}
 		body["DefaultUserSettings"] = defaults
@@ -194,12 +185,27 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 	if pins, ok := defaults["liveTvSavedFilters"].([]any); ok {
 		previousPins, _ := previousDefaults["liveTvSavedFilters"].([]any)
 		// Already-stored invalid keys have no effect on the guide and can be dropped.
+		legacyInvalid := map[string]bool{}
+		for _, pin := range previousPins {
+			if key, ok := pin.(string); ok && settings.ValidSavedFilter(key) {
+				continue
+			}
+			if raw, err := json.Marshal(pin); err == nil {
+				legacyInvalid[string(raw)] = true
+			}
+		}
 		valid := make([]any, 0, len(pins))
 		for _, pin := range pins {
-			key := pin.(string) // Non-string values were rejected above.
-			if settings.ValidSavedFilter(key) {
+			key, isString := pin.(string)
+			if isString && settings.ValidSavedFilter(key) {
 				valid = append(valid, key)
-			} else if !slices.Contains(previousPins, pin) {
+				continue
+			}
+			if raw, err := json.Marshal(pin); err != nil || !legacyInvalid[string(raw)] {
+				if !isString {
+					writeError(w, http.StatusBadRequest, "Expected guide shortcut keys to be strings.")
+					return
+				}
 				writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut %q. Use a group or category key of up to 1,024 bytes.", key))
 				return
 			}

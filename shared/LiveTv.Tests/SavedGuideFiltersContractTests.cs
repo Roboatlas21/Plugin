@@ -50,6 +50,13 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         var initialized = GuidePinRules.Apply("initializeIfAbsent", null, [], boundary, null, null);
         Assert.Empty(initialized!.Value.Personal);
         Assert.Equal(boundary, initialized.Value.Exclusions);
+
+        var imported = GuidePinRules.Apply("initializeIfAbsent", null, ["group:Personal", "group:Other"], boundary, null, null);
+        Assert.Equal(["group:Personal", "group:Other"], imported!.Value.Personal);
+        Assert.Equal(boundary, imported.Value.Exclusions);
+        var reduced = GuidePinRules.Apply("remove", "group:Other", null, boundary, imported.Value.Personal, imported.Value.Exclusions);
+        Assert.Equal(["group:Personal"], reduced!.Value.Personal);
+        Assert.Throws<GuidePinLimitException>(() => GuidePinRules.Apply("add", "group:New", null, boundary, reduced.Value.Personal, reduced.Value.Exclusions));
     }
 
     [Fact]

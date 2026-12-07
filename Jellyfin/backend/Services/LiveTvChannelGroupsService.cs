@@ -139,12 +139,10 @@ public sealed class LiveTvChannelGroupsService(
         try
         {
             // Other Jellyfin operations can rewrite the cache without importing the lineup.
-            if (import != null)
-            {
-                var written = File.GetLastWriteTimeUtc(path);
-                if (written < import.StartTimeUtc || written > import.EndTimeUtc) return null;
-            }
+            var written = File.GetLastWriteTimeUtc(path);
+            if (import != null && (written < import.StartTimeUtc || written > import.EndTimeUtc)) return null;
             var bytes = await File.ReadAllBytesAsync(path, token);
+            if (File.GetLastWriteTimeUtc(path) != written) return null;
             return ReadImportedChannels(bytes);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

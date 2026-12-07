@@ -243,6 +243,31 @@ async function openMoonbaseSettings(api) {
     return { save, profile: defaultsState.profiles.global };
 }
 
+test('Go settings saves can replace a malformed legacy pin value', async () => {
+    const writes = [];
+    const api = {
+        async getPluginConfiguration() { return { DefaultUserSettings: { liveTvSavedFilters: 'group:Old' } }; },
+        async updatePluginConfiguration(_, config, keys) {
+            writes.push({ url: config.PublicServerUrl, pins: config.DefaultUserSettings.liveTvSavedFilters, keys });
+        },
+    };
+    const state = { guideGroups: {}, guidePinBase: 'group:Old', profiles: { global: { liveTvSavedFilters: 'group:Old' } } };
+    const form = {
+        querySelector: selector => ({ value: selector === '#PublicServerUrl' ? 'https://settings.example' : '' }),
+        querySelectorAll: () => [],
+    };
+    const save = settingsPage(false, state, api, form, { window: { moonbaseHost: { name: 'Plex' } } });
+    await save();
+    assert.equal(writes[0].url, 'https://settings.example');
+    assert.equal(writes[0].pins, undefined);
+    assert.equal(writes[0].keys.length, 0);
+
+    state.profiles.global.liveTvSavedFilters = ['group:News'];
+    await save();
+    assert.deepEqual(Array.from(writes[1].pins), ['group:News']);
+    assert.deepEqual(Array.from(writes[1].keys), ['group:News']);
+});
+
 for (const direct of [false, true]) {
     test('Go restores a signed-out ' + (direct ? 'configuration' : 'dashboard') + ' save and queues its retry', async () => {
         const sonarr = { value: '' }, gate = deferred(), writes = [];

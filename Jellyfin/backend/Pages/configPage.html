@@ -11489,9 +11489,11 @@
                      ['news', 'News'], ['kids', 'Kids'], ['premiere', 'Premieres']];
 
                 function withGuidePinEdits(profile, originalPins, latestDefaults, changedPins) {
-                    var before = new Set(originalPins || []);
-                    var selected = new Set(profile.liveTvSavedFilters || []);
+                    var before = new Set(Array.isArray(originalPins) ? originalPins : []);
+                    var submitted = profile.liveTvSavedFilters;
+                    var selected = new Set(Array.isArray(submitted) ? submitted : []);
                     var latest = (latestDefaults || {}).liveTvSavedFilters;
+                    if (latest != null && !Array.isArray(latest)) latest = undefined;
                     changedPins = changedPins || new Set();
                     before.forEach(function(key) { if (!selected.has(key)) changedPins.add(key); });
                     selected.forEach(function(key) { if (!before.has(key)) changedPins.add(key); });

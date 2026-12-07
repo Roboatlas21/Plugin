@@ -46,9 +46,6 @@ namespace Moonfin.LiveTv
         [JsonPropertyName("unresolvedChannelIds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<string>? UnresolvedChannelIds { get; set; }
 
-        [JsonPropertyName("programmeCategories"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string[]? ProgrammeCategories { get; private set; }
-
         // Check the import state for each request; an import can change the channels and listings.
         public static long? StableImportTime(ITaskManager tasks)
         {
@@ -56,13 +53,6 @@ namespace Moonfin.LiveTv
             if (import != null && import.State != TaskState.Idle)
                 return null;
             return import?.LastExecutionResult?.EndTimeUtc.Ticks ?? 0;
-        }
-
-        public void ReadProgrammeCategories(ITaskManager tasks, long? importTime, Func<string[]> read)
-        {
-            if (!importTime.HasValue || StableImportTime(tasks) != importTime) return;
-            var categories = read();
-            if (StableImportTime(tasks) == importTime) ProgrammeCategories = categories;
         }
     }
 

@@ -36,7 +36,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
-        Func<BaseItem, bool>? includeInDtos = null, Func<InternalItemsQuery, BaseItem[]>? programmes = null)
+        Func<BaseItem, bool>? includeInDtos = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -61,7 +61,6 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
                 "GetConfiguration" => new LiveTvOptions { TunerHosts = [new() { Id = "first", Type = "m3u" }, new() { Id = "native", Type = "xtream-library" }] },
                 _ => throw new NotSupportedException(m.Name)
             }),
-            RecordingHostProxy.Create<ILibraryManager>((_, args) => new QueryResult<BaseItem> { Items = programmes?.Invoke((InternalItemsQuery)args![0]!) ?? [] }),
             RecordingHostProxy.Create<IUserManager>((_, _) => new User("viewer", "auth", "reset")),
             RecordingHostProxy.Create<ITaskManager>((_, _) => hasImport ? new[] { worker } : Array.Empty<IScheduledTaskWorker>()),
             new NoOpLogger<LiveTvChannelGroupsService>(), RecordingHostProxy.Create<IHostApplicationLifetime>((_, _) => CancellationToken.None),
@@ -77,40 +76,28 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task GuideMetadataUsesTheReturnedChannels(bool returnGroupedChannel)
+    public async Task GuideMetadataUsesTheReturnedChannelsAndOmitsProgrammeCategories(bool returnGroupedChannel)
     {
         var other = Channel("other");
         var returned = returnGroupedChannel ? _m3u : other;
-        var queries = new List<IReadOnlyList<Guid>>();
-        var service = Service(_ => [_m3u, other], includeInDtos: item => item.Id == returned.Id, programmes: query =>
-        {
-            queries.Add(query.ChannelIds);
-            return query.Tags.Contains("News") ? [new LiveTvProgram()] : [];
-        });
+        var service = Service(_ => [_m3u, other], includeInDtos: item => item.Id == returned.Id);
 
         var result = await service.GetAsync(_viewer, default);
 
-        var row = JsonSerializer.SerializeToElement(Assert.Single(result.Channels));
+        var response = JsonSerializer.SerializeToElement(result);
+        var row = Assert.Single(response.GetProperty("channels").EnumerateArray());
         Assert.Equal(returned.Id.ToString("N"), row.GetProperty("Id").GetString());
         Assert.Equal(returnGroupedChannel, result.Supported);
-        Assert.NotEmpty(queries);
-        Assert.All(queries, ids => Assert.Equal([returned.Id], ids));
-        Assert.Equal(["news"], result.ProgrammeCategories);
+        Assert.False(response.TryGetProperty("programmeCategories", out _));
     }
 
     [Fact]
-    public async Task LargeM3uLineupReturnsAllGroupsWithBoundedCategoryQueries()
+    public async Task LargeM3uLineupReturnsAllGroups()
     {
         const int channelCount = 100_000;
         const int groupCount = 300;
         var channels = Enumerable.Range(0, channelCount).Select(i => Channel($"m3u_{i}")).ToArray();
-        var probes = 0;
-        var service = Service(_ => channels, programmes: query =>
-        {
-            probes++;
-            Assert.Empty(query.ChannelIds);
-            return query.Tags.Contains("News") ? [new LiveTvProgram { ChannelId = channels[^1].Id }] : [];
-        });
+        var service = Service(_ => channels);
         var cachePath = Path.Combine(_cache.FullName, "first_channels");
         await using (var cache = File.Create(cachePath))
         {
@@ -128,39 +115,6 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Equal(channelCount, result.Channels.Length);
         Assert.Equal(channelCount, result.Groups.Count);
         Assert.Equal(groupCount, result.Groups.Values.SelectMany(groups => groups).Distinct().Count());
-        Assert.Equal(["news"], Assert.IsType<string[]>(result.ProgrammeCategories));
-        Assert.Equal(6, probes);
-    }
-
-    [Fact]
-    public async Task LargeLineupChecksOnlyVisibleChannelsWhenFirstMatchIsHidden()
-    {
-        var visible = Enumerable.Range(0, 513).Select(i => Channel($"visible_{i}")).ToArray();
-        var hidden = Channel("hidden");
-        var visibleIds = visible.Select(channel => channel.Id).ToHashSet();
-        var scopedQueries = new List<string>();
-        var service = Service(_ => [hidden, .. visible], includeInDtos: channel => channel.Id != hidden.Id,
-            programmes: query =>
-            {
-                var tag = Assert.Single(query.Tags);
-                if (query.ChannelIds.Count == 0)
-                {
-                    return tag is "Sports" or "News" ? [new LiveTvProgram { ChannelId = hidden.Id }] : [];
-                }
-
-                scopedQueries.Add(tag);
-                Assert.InRange(query.ChannelIds.Count, 1, 512);
-                Assert.All(query.ChannelIds, id => Assert.Contains(id, visibleIds));
-                return tag == "Sports" && query.ChannelIds.Contains(visible[^1].Id)
-                    ? [new LiveTvProgram { ChannelId = visible[^1].Id }]
-                    : [];
-            });
-
-        var result = await service.GetAsync(_viewer, default);
-
-        Assert.Equal(visible.Length, result.Channels.Length);
-        Assert.Equal(["sports"], Assert.IsType<string[]>(result.ProgrammeCategories));
-        Assert.Equal(["Sports", "Sports", "News", "News"], scopedQueries);
     }
 
     [Theory]
@@ -247,7 +201,6 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         if (refresh)
         {
             Assert.Empty(result.Groups);
-            Assert.Null(result.ProgrammeCategories);
             Assert.Equal(removeAll ? Array.Empty<string>() : [_m3u.Id.ToString("N")], result.UnresolvedChannelIds);
         }
         else

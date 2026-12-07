@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -17,13 +16,12 @@ namespace Moonfin.Server.Services;
 
 public sealed class LiveTvChannelGroupsService(
     ILiveTvManager liveTv, ITunerHostManager tuners, IServerConfigurationManager config,
-    ILibraryManager library, IUserManager users, ITaskManager tasks, ILogger<LiveTvChannelGroupsService> logger,
+    IUserManager users, ITaskManager tasks, ILogger<LiveTvChannelGroupsService> logger,
     IHostApplicationLifetime lifetime, IDtoService dtos)
 {
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
     private static readonly TimeSpan XtreamGuideWait = TimeSpan.FromSeconds(3);
-    private const int ProgrammeChannelBatchSize = 512;
 
     internal async Task<ChannelGroupResult> GetAsync(Guid userId, CancellationToken token)
     {
@@ -62,16 +60,7 @@ public sealed class LiveTvChannelGroupsService(
         }
         if (ImportCurrent())
         {
-            var visibleDtos = GetVisibleChannelDtos(visible, options, viewer);
-            result.SetChannels(visibleDtos);
-            try
-            {
-                result.ReadProgrammeCategories(tasks, importTime, () => ReadCategories(viewer, visibleDtos.Select(c => c.Id).ToArray(), token));
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Could not read guide programme categories");
-            }
+            result.SetChannels(GetVisibleChannelDtos(visible, options, viewer));
             if (ImportCurrent()) return result;
         }
 
@@ -103,51 +92,6 @@ public sealed class LiveTvChannelGroupsService(
             ? [channels, options, viewer.Value, null]
             : [channels, options, viewer.Value, null, false];
         return (IReadOnlyList<BaseItemDto>)method.Invoke(dtos, args)!;
-    }
-
-    private string[] ReadCategories(Lazy<object> viewer, Guid[] channelIds, CancellationToken token)
-    {
-        if (channelIds.Length == 0) return [];
-        var query = (InternalItemsQuery)Activator.CreateInstance(typeof(InternalItemsQuery), viewer.Value)!;
-        query.IncludeItemTypes = [BaseItemKind.LiveTvProgram];
-        query.Limit = 1;
-        query.EnableTotalRecordCount = false;
-        var largeLineup = channelIds.Length > ProgrammeChannelBatchSize;
-        var visibleIds = largeLineup ? channelIds.ToHashSet() : null;
-        IEnumerable<Guid[]> batches = largeLineup ? channelIds.Chunk(ProgrammeChannelBatchSize) : [channelIds];
-
-        // Program categories come from tags on the programs, not the channels.
-        var found = new List<string>();
-        foreach (var (key, tag) in new[] { ("movies", "Movie"), ("series", "Series"), ("sports", "Sports"),
-                                           ("news", "News"), ("kids", "Kids"), ("premiere", "Premiere") })
-        {
-            query.Tags = [tag];
-            if (visibleIds != null)
-            {
-                // A viewer-scoped probe can rule out an absent tag or find a visible match
-                // without putting the whole lineup into the SQL parameter list.
-                token.ThrowIfCancellationRequested();
-                query.ChannelIds = [];
-                var match = library.GetItemsResult(query).Items.FirstOrDefault();
-                if (match == null) continue;
-                if (visibleIds.Contains(match.ChannelId))
-                {
-                    found.Add(key);
-                    continue;
-                }
-            }
-
-            // A match outside the returned lineup says nothing about its visible channels.
-            foreach (var batch in batches)
-            {
-                token.ThrowIfCancellationRequested();
-                query.ChannelIds = batch;
-                if (library.GetItemsResult(query).Items.Count == 0) continue;
-                found.Add(key);
-                break;
-            }
-        }
-        return found.ToArray();
     }
 
     private async Task ReadM3uAsync(ChannelGroupSnapshot result, CancellationToken token)

@@ -40,6 +40,47 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         _service.ResolveProfile(user, "tv", config).LiveTvSavedFilters;
 
     [Fact]
+    public void AdminGuidePinsRejectInvalidXmlWithoutChangingValidUnicodeKeys()
+    {
+        var invalid = "group:News" + (char)0x0B;
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins([invalid], null));
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins([], null, [], [invalid], []));
+        var valid = "group:Café " + char.ConvertFromUtf32(0x1F680);
+        var config = Defaults(valid);
+        GuidePinRules.ValidateAdminPins(config.DefaultUserSettings!.LiveTvSavedFilters, null);
+        Assert.Equal([valid], config.DefaultUserSettings.LiveTvSavedFilters);
+    }
+
+    [Fact]
+    public void AdminConfigurationXmlPreservesAbsentEmptyAndPopulatedPinLists()
+    {
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(PluginConfiguration));
+        foreach (var pins in new List<string>?[] { null, [], ["group:Café"] })
+        {
+            var config = new PluginConfiguration { DefaultUserSettings = new MoonfinSettingsProfile
+                { ClockBehavior = "always", LiveTvSavedFilters = pins } };
+            using var xml = new StringWriter();
+            serializer.Serialize(xml, config);
+            Assert.DoesNotContain("LiveTvSavedFiltersXml", xml.ToString());
+            using var input = new StringReader(xml.ToString());
+            var restored = Assert.IsType<PluginConfiguration>(serializer.Deserialize(input));
+            Assert.Equal(pins, restored.DefaultUserSettings!.LiveTvSavedFilters);
+            var defaults = MoonfinSettingsService.AdminDefaultsFor("tv", restored)!;
+            Assert.Equal(pins, defaults.LiveTvSavedFilters);
+            var resolved = _service.ResolveProfile(new MoonfinUserSettings(), "tv", restored);
+            Assert.Equal(pins, resolved.LiveTvSavedFilters);
+            Assert.DoesNotContain("LiveTvSavedFiltersXml", System.Text.Json.JsonSerializer.Serialize(defaults));
+        }
+
+        using var legacy = new StringReader("""
+            <PluginConfiguration><DefaultUserSettings><LiveTvSavedFilters>
+            <string>group:Legacy</string></LiveTvSavedFilters></DefaultUserSettings></PluginConfiguration>
+            """);
+        var restoredLegacy = Assert.IsType<PluginConfiguration>(serializer.Deserialize(legacy));
+        Assert.Equal(["group:Legacy"], restoredLegacy.DefaultUserSettings!.LiveTvSavedFilters);
+    }
+
+    [Fact]
     public void SharedPinCapacityLeavesRoomToInitializeAnEmptyGuide()
     {
         var boundary = Enumerable.Range(0, GuidePinRules.MaxStoredKeys).Select(i => $"group:{i}").ToList();

@@ -39,7 +39,8 @@ namespace Emby.Plugins.Moonfin.Services
         internal Action<Guid>? BeforeNativeSyncWaitForTesting { get; set; }
 
         // Cached once. GetProperties() is called on the warm settings-resolve path.
-        private static readonly System.Reflection.PropertyInfo[] ProfileProps = typeof(MoonfinSettingsProfile).GetProperties();
+        private static readonly System.Reflection.PropertyInfo[] ProfileProps = typeof(MoonfinSettingsProfile).GetProperties()
+            .Where(prop => prop.Name != nameof(MoonfinSettingsProfile.LiveTvSavedFiltersXml)).ToArray();
         private static readonly System.Reflection.PropertyInfo[] UserSettingsProps = typeof(MoonfinUserSettings).GetProperties();
 
         // The admin page names settings by their JSON keys, which every profile property pins.

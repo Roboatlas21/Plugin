@@ -106,7 +106,9 @@ namespace Emby.Plugins.Moonfin
             lock (_configurationWriteLock)
             {
                 if (configuration is PluginConfiguration proposed)
-                    GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration?.DefaultUserSettings?.LiveTvSavedFilters);
+                    GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration?.DefaultUserSettings?.LiveTvSavedFilters,
+                        proposed.DefaultDeviceSettings?.Desktop?.LiveTvSavedFilters, proposed.DefaultDeviceSettings?.Mobile?.LiveTvSavedFilters,
+                        proposed.DefaultDeviceSettings?.Tv?.LiveTvSavedFilters);
                 base.UpdateConfiguration(configuration);
             }
             var newUrl = Configuration?.PublicServerUrl;

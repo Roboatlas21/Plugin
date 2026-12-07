@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Xml;
 
 namespace Moonfin.LiveTv;
 
@@ -25,12 +26,31 @@ internal static class GuidePinRules
     internal static List<string> ValidDistinctPins(List<string>? pins) =>
         pins?.Where(ValidKey).Distinct().ToList() ?? new List<string>();
 
-    internal static void ValidateAdminPins(List<string>? proposed, List<string>? previous)
+    internal static void ValidateAdminPins(List<string>? proposed, List<string>? previous, params List<string>?[] devicePins)
     {
+        VerifyXmlPins(proposed);
+        foreach (var profilePins in devicePins) VerifyXmlPins(profilePins);
         if (proposed is not { Count: > MaxStoredKeys }) return;
         var pins = ValidDistinctPins(proposed);
         if (pins.Count > MaxStoredKeys && !new HashSet<string>(pins, StringComparer.Ordinal).SetEquals(ValidDistinctPins(previous)))
             throw new ArgumentException("Configure at most 1,000 shared guide pins.");
+    }
+
+    private static void VerifyXmlPins(List<string>? pins)
+    {
+        if (pins == null) return;
+        foreach (var pin in pins)
+        {
+            if (pin == null) continue;
+            try
+            {
+                XmlConvert.VerifyXmlChars(pin);
+            }
+            catch (XmlException ex)
+            {
+                throw new ArgumentException("Guide shortcut keys contain a character the server cannot save.", ex);
+            }
+        }
     }
 
     internal static List<string> EffectivePins(

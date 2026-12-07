@@ -57,7 +57,8 @@ public class MoonfinSettingsService
     // Resolve and merge reflect over every property on each call, and the profile carries a
     // couple of hundred of them, so the lookup is cached rather than repeated per request.
     private static readonly System.Reflection.PropertyInfo[] ProfileProps =
-        typeof(MoonfinSettingsProfile).GetProperties();
+        typeof(MoonfinSettingsProfile).GetProperties()
+            .Where(prop => prop.Name != nameof(MoonfinSettingsProfile.LiveTvSavedFiltersXml)).ToArray();
 
     private static readonly System.Reflection.PropertyInfo[] UserSettingsProps =
         typeof(MoonfinUserSettings).GetProperties();

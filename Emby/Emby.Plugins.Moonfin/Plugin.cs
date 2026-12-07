@@ -28,6 +28,7 @@ namespace Emby.Plugins.Moonfin
     public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages, IHasThumbImage
     {
         private readonly ILogger _logger;
+        private readonly object _configurationWriteLock = new();
 
         public static Plugin? Instance { get; private set; }
 
@@ -99,13 +100,15 @@ namespace Emby.Plugins.Moonfin
         /// </summary>
         public override void UpdateConfiguration(MediaBrowser.Model.Plugins.BasePluginConfiguration configuration)
         {
-            if (configuration is PluginConfiguration proposed)
-                GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration?.DefaultUserSettings?.LiveTvSavedFilters);
-
             var oldUrl = Configuration?.PublicServerUrl;
             var oldGames = GamesSignature(Configuration);
             var oldHideWatched = HideWatchedDefaults(Configuration);
-            base.UpdateConfiguration(configuration);
+            lock (_configurationWriteLock)
+            {
+                if (configuration is PluginConfiguration proposed)
+                    GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration?.DefaultUserSettings?.LiveTvSavedFilters);
+                base.UpdateConfiguration(configuration);
+            }
             var newUrl = Configuration?.PublicServerUrl;
 
             // Users who inherit a changed Hide Watched default get their HidePlayedInLatest moved to match.

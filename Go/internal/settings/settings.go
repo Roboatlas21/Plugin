@@ -225,8 +225,9 @@ func pinnedStrings(value any) ([]any, bool) {
 
 func savedGlobalFilters(env M) []any {
 	if global, ok := env["global"].(M); ok {
-		if pins, valid := pinnedStrings(global["liveTvSavedFilters"]); valid {
-			return pins
+		switch raw := global["liveTvSavedFilters"].(type) {
+		case []any, []string:
+			return validGuidePins(raw)
 		}
 	}
 	// Older versions could persist pins on each device. Only use those lists
@@ -235,13 +236,14 @@ func savedGlobalFilters(env M) []any {
 	seen := map[string]bool{}
 	for _, name := range Profiles[1:] {
 		profile, _ := env[name].(M)
-		if pins, valid := pinnedStrings(profile["liveTvSavedFilters"]); valid {
+		switch raw := profile["liveTvSavedFilters"].(type) {
+		case []any, []string:
 			if legacy == nil {
 				legacy = []any{}
 			}
-			for _, raw := range pins {
-				pin := raw.(string)
-				if ValidSavedFilter(pin) && !seen[pin] {
+			for _, valid := range validGuidePins(raw) {
+				pin := valid.(string)
+				if !seen[pin] {
 					legacy = append(legacy, pin)
 					seen[pin] = true
 				}
@@ -272,11 +274,25 @@ func MergeAdminSavedFilters(env M, raw any) {
 
 // AdminSavedFilters removes invalid or repeated keys from the global defaults.
 func AdminSavedFilters(raw any) []any {
-	list, _ := pinnedStrings(raw)
+	return validGuidePins(raw)
+}
+
+func validGuidePins(raw any) []any {
+	var list []any
+	switch value := raw.(type) {
+	case []any:
+		list = value
+	case []string:
+		for _, pin := range value {
+			list = append(list, pin)
+		}
+	}
 	pins := []any{}
-	for _, pin := range list {
-		if ValidSavedFilter(pin.(string)) && !slices.Contains(pins, pin) {
+	seen := map[string]bool{}
+	for _, raw := range list {
+		if pin, ok := raw.(string); ok && ValidSavedFilter(pin) && !seen[pin] {
 			pins = append(pins, pin)
+			seen[pin] = true
 		}
 	}
 	return pins
@@ -349,10 +365,7 @@ func ApplySavedFilterChange(env M, change SavedFilterChange) error {
 	if personal == nil {
 		personal = []any{}
 	}
-	excluded, ok := pinnedStrings(env["liveTvSavedFilterExclusions"])
-	if !ok {
-		excluded = []any{}
-	}
+	excluded := validGuidePins(env["liveTvSavedFilterExclusions"])
 	previousTotal := len(personal) + len(excluded)
 	switch change.Action {
 	case "initializeIfAbsent":

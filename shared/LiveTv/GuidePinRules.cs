@@ -22,15 +22,14 @@ internal static class GuidePinRules
             _ => false,
         };
 
-    // Only the global administrator list contributes managed guide shortcuts.
-    internal static List<string> AdminPins(List<string>? global) =>
-        global?.Where(ValidKey).Distinct().ToList() ?? new List<string>();
+    internal static List<string> ValidDistinctPins(List<string>? pins) =>
+        pins?.Where(ValidKey).Distinct().ToList() ?? new List<string>();
 
     internal static void ValidateAdminPins(List<string>? proposed, List<string>? previous)
     {
         if (proposed is not { Count: > MaxStoredKeys }) return;
-        var pins = AdminPins(proposed);
-        if (pins.Count > MaxStoredKeys && !new HashSet<string>(pins, StringComparer.Ordinal).SetEquals(AdminPins(previous)))
+        var pins = ValidDistinctPins(proposed);
+        if (pins.Count > MaxStoredKeys && !new HashSet<string>(pins, StringComparer.Ordinal).SetEquals(ValidDistinctPins(previous)))
             throw new ArgumentException("Configure at most 1,000 shared guide pins.");
     }
 
@@ -51,8 +50,8 @@ internal static class GuidePinRules
         List<string>? personal, List<string>? exclusions)
     {
         if (action == "initializeIfAbsent" && personal != null) return null;
-        personal = personal?.ToList() ?? new List<string>();
-        exclusions = exclusions?.ToList() ?? new List<string>();
+        personal = ValidDistinctPins(personal);
+        exclusions = ValidDistinctPins(exclusions);
         var previousTotal = personal.Count + exclusions.Count;
         if (action == "initializeIfAbsent")
         {

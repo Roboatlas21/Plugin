@@ -305,7 +305,7 @@ namespace Emby.Plugins.Moonfin.Services
 
         // Administrator guide shortcuts are global; device defaults never add pins.
         private static List<string> AdminGuidePins(PluginConfiguration? config) =>
-            GuidePinRules.AdminPins(config?.DefaultUserSettings?.LiveTvSavedFilters);
+            GuidePinRules.ValidDistinctPins(config?.DefaultUserSettings?.LiveTvSavedFilters);
 
         private static bool IsDeviceProfile(string? profileName) =>
             !string.IsNullOrEmpty(profileName) && !string.Equals(profileName, "global", StringComparison.OrdinalIgnoreCase);

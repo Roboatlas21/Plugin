@@ -14,6 +14,7 @@ public class MoonfinPlugin : BasePlugin<PluginConfiguration>, IHasWebPages
     public static MoonfinPlugin? Instance { get; private set; }
 
     private bool _webhookSecretFailed;
+    private readonly object _configurationWriteLock = new();
 
     public IServiceProvider? ServiceProvider { get; }
 
@@ -97,9 +98,6 @@ public class MoonfinPlugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <inheritdoc />
     public override void UpdateConfiguration(BasePluginConfiguration configuration)
     {
-        if (configuration is PluginConfiguration proposed)
-            GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration.DefaultUserSettings?.LiveTvSavedFilters);
-
         if (_webhookSecretFailed)
         {
             // Startup failed, most likely on transient I/O. A save is a good moment to retry.
@@ -111,7 +109,12 @@ public class MoonfinPlugin : BasePlugin<PluginConfiguration>, IHasWebPages
         var previousGameLibraryIds = Configuration.GameLibraryIds?.ToList() ?? new List<string>();
         var previousRomm = RommSignature(Configuration);
         var previousHideWatched = HideWatchedDefaults(Configuration);
-        base.UpdateConfiguration(configuration);
+        lock (_configurationWriteLock)
+        {
+            if (configuration is PluginConfiguration proposed)
+                GuidePinRules.ValidateAdminPins(proposed.DefaultUserSettings?.LiveTvSavedFilters, Configuration.DefaultUserSettings?.LiveTvSavedFilters);
+            base.UpdateConfiguration(configuration);
+        }
 
         // Users who inherit a changed Hide Watched default get their HidePlayedInLatest moved to match.
         if (HideWatchedDefaults(Configuration) != previousHideWatched)

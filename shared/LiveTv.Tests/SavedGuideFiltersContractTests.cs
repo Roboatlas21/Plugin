@@ -47,6 +47,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(oversized, null));
         GuidePinRules.ValidateAdminPins(oversized, oversized);
         GuidePinRules.ValidateAdminPins(boundary, oversized);
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(oversized, boundary));
         var initialized = GuidePinRules.Apply("initializeIfAbsent", null, [], boundary, null, null);
         Assert.Empty(initialized!.Value.Personal);
         Assert.Equal(boundary, initialized.Value.Exclusions);
@@ -138,6 +139,16 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.False(new LiveTvSavedFilterChange { Action = "initializeIfAbsent", Filters = [tooLong] }.IsValid());
         var saved = new MoonfinUserSettings { Global = new MoonfinSettingsProfile { LiveTvSavedFilters = [tooLong] } };
         Assert.Equal([atLimit], Pins(saved, Defaults(atLimit, tooLong)));
+    }
+
+    [Fact]
+    public void StoredInvalidGuidePinsDoNotUseEditCapacity()
+    {
+        var legacy = Enumerable.Range(0, GuidePinRules.MaxStoredKeys).Select(i => $"invalid:{i}").ToList();
+        legacy.AddRange(["group:News", "group:News"]);
+        var updated = GuidePinRules.Apply("add", "group:Sports", null, null, legacy, ["invalid"]);
+        Assert.Equal(["group:News", "group:Sports"], updated!.Value.Personal);
+        Assert.Empty(updated.Value.Exclusions);
     }
 
     [Fact]

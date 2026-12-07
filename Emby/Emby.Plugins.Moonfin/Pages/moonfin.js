@@ -3441,9 +3441,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             base: defaultsState.guidePinBase, changedPins: new Set()
         };
         var fields = {};
+        function checkVisit() {
+            if (visit !== guideGroupsVisit) throw new Error('Settings page changed before the save finished. Please save again.');
+        }
         // Pin changes are already in the draft. Read the other controls after the configuration arrives.
         var formRead = ApiClient.getPluginConfiguration(PluginUniqueId).then(function(config) {
-            if (visit !== guideGroupsVisit) throw new Error('Settings page changed before the save finished. Please save again.');
+            checkVisit();
             collectActiveDefaults(view);
             collectForm(fields);
             edit.profile = Object.assign({}, defaultsState.profiles.global, {
@@ -3455,6 +3458,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         var previous = queue[queue.length - 1];
         queue.push(edit);
         function save(results) {
+            checkVisit();
             // Keep submitted pin edits retryable even if the configuration read fails.
             var pending = defaultsState.unconfirmedGuidePins;
             if (pending && pending.visit === visit) {
@@ -3466,11 +3470,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             // A preceding write can change the configuration after this form read.
             var latest = previous ? ApiClient.getPluginConfiguration(PluginUniqueId) : Promise.resolve(read.value);
             return latest.then(function (config) {
+                checkVisit();
                 Object.assign(config, fields);
                 var saved = withGuidePinEdits(edit.profile, edit.base, camelKeysDeep(config.DefaultUserSettings), edit.changedPins);
                 config.DefaultUserSettings = saved;
                 return ApiClient.updatePluginConfiguration(PluginUniqueId, config).then(function (result) {
-                    defaultsState.unconfirmedGuidePins = null;
+                    if (visit === guideGroupsVisit) defaultsState.unconfirmedGuidePins = null;
                     // Apply each queued edit relative to the form submitted just before it.
                     var previousPins = edit.profile.liveTvSavedFilters;
                     var rebased = saved;

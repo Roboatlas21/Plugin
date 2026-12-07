@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Jellyfin.Data.Entities;
+using Jellyfin.Data.Events;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
@@ -25,6 +26,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private readonly TaskResult _import = new() { Status = TaskCompletionStatus.Completed };
     private int _calls;
     private bool _tunerReady;
+    private Action? _beginImport;
+    private Action? _finishImport;
 
     public void Dispose() { _pending.TrySetResult([]); _cache.Delete(true); }
     private static LiveTvChannel Channel(string id) => new() { Id = Guid.NewGuid(), ExternalId = id, ServiceName = "Emby" };
@@ -62,7 +65,16 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
                 _ => throw new NotSupportedException(m.Name)
             }),
             RecordingHostProxy.Create<IUserManager>((_, _) => new User("viewer", "auth", "reset")),
-            RecordingHostProxy.Create<ITaskManager>((_, _) => hasImport ? new[] { worker } : Array.Empty<IScheduledTaskWorker>()),
+            RecordingHostProxy.Create<ITaskManager>((method, args) =>
+            {
+                if (method.Name == "add_TaskExecuting")
+                    _beginImport = () => ((EventHandler<GenericEventArgs<IScheduledTaskWorker>>)args![0]!)(null, new(worker));
+                else if (method.Name == "add_TaskCompleted")
+                    _finishImport = () => ((EventHandler<TaskCompletionEventArgs>)args![0]!)(null, new(worker, _import));
+                else if (method.Name == "get_ScheduledTasks")
+                    return hasImport ? new[] { worker } : Array.Empty<IScheduledTaskWorker>();
+                return null;
+            }, dispatchEvents: true),
             new NoOpLogger<LiveTvChannelGroupsService>(), RecordingHostProxy.Create<IHostApplicationLifetime>((_, _) => CancellationToken.None),
             RecordingHostProxy.Create<IDtoService>((_, args) =>
             {
@@ -157,10 +169,12 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             Assert.Equal(ids.Order(), before.UnresolvedChannelIds!.Order());
         }
         if (cacheUpdated is bool updated) {
-            Assert.Equal(!updated, after.Partial);
-            if (!updated) {
+            var verified = updated && next == TaskCompletionStatus.Completed;
+            Assert.Equal(!verified, after.Partial);
+            if (!verified) {
                 Assert.Equal(m3u, Assert.Single(after.UnresolvedChannelIds!));
                 Assert.DoesNotContain(m3u, after.Groups.Keys);
+                _import.Status = TaskCompletionStatus.Completed;
                 WriteCache("Sports", 7);
                 after = await service.GetAsync(_viewer, default);
             }
@@ -230,7 +244,32 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task StalledTunerLeavesOtherViewersFreeToBrowseAndCanBeRetried()
+    public async Task IdleWorkerCannotConfirmThePreviousImportWhileCompletionIsPending()
+    {
+        BaseItem[] visible = [_native];
+        using var service = Service(_ => visible);
+        var lookup = service.GetAsync(_viewer, default);
+        await _started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        _beginImport!();
+        visible = [_m3u];
+        WriteCache("Sports", 6);
+        _pending.SetResult(Stations("Old"));
+
+        var during = await lookup;
+        Assert.True(during.Partial);
+        Assert.Empty(during.Groups);
+        Assert.Equal(_m3u.Id.ToString("N"), Assert.Single(during.UnresolvedChannelIds!));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        _finishImport!();
+        var after = await service.GetAsync(_viewer, default);
+        Assert.False(after.Partial);
+        Assert.Equal("Sports", Assert.Single(after.Groups[_m3u.Id.ToString("N")]));
+    }
+
+    [Fact]
+    public async Task StalledTunerDoesNotStackRequestsAndCanBeRetriedAfterItFinishes()
     {
         var service = Service(id => id == _viewer ? [_m3u, _native] : [_m3u], hasImport: false);
         var limit = TimeSpan.FromSeconds(10);
@@ -245,11 +284,11 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             Assert.Equal("News", Assert.Single(result.Groups[m3u]));
             Assert.Equal(native, Assert.Single(result.UnresolvedChannelIds!));
         }
-        var attempts = _calls;
-        Assert.InRange(attempts, 1, 2);
+        Assert.Equal(1, _calls);
         _tunerReady = true;
+        _pending.SetResult(Stations("Old"));
         var recovered = await service.GetAsync(_viewer, default).WaitAsync(limit);
-        Assert.True(_calls > attempts);
+        Assert.Equal(2, _calls);
         Assert.False(recovered.Partial);
         Assert.Equal("New", Assert.Single(recovered.Groups[native]));
     }

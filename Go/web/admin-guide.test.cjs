@@ -412,5 +412,14 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
         leave();
         await assert.rejects(pending, /page changed/);
         assert.equal(writes.length, count);
+
+        const inFlight = await delaySave();
+        const abandoned = assert.rejects(save(), /page changed/);
+        await nextTurn();
+        leave();
+        inFlight.gate.resolve();
+        await inFlight.saving;
+        await abandoned;
+        assert.equal(writes.length, count + 1);
     });
 }

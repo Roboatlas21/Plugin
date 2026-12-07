@@ -5,7 +5,6 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Model.Dto;
-using MediaBrowser.Model.Tasks;
 
 namespace Moonfin.LiveTv
 {
@@ -45,15 +44,6 @@ namespace Moonfin.LiveTv
         // The other channels were checked, even if they have no group.
         [JsonPropertyName("unresolvedChannelIds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<string>? UnresolvedChannelIds { get; set; }
-
-        // Check the import state for each request; an import can change the channels and listings.
-        public static long? StableImportTime(ITaskManager tasks)
-        {
-            var import = tasks.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "RefreshGuide");
-            if (import != null && import.State != TaskState.Idle)
-                return null;
-            return import?.LastExecutionResult?.EndTimeUtc.Ticks ?? 0;
-        }
     }
 
     internal sealed class ChannelGroupSnapshot
@@ -146,25 +136,26 @@ namespace Moonfin.LiveTv
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
         private readonly HashSet<string> _conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private ChannelGroupSnapshot? _lastRead;
-        private long? _lastImportTime;
+        private (long Generation, long CompletedAt)? _lastImport;
 
         public async Task<ChannelGroupSnapshot> GetAsync(
-            IEnumerable<string> visibleIds, long? importTime, Func<bool> importCurrent,
+            IEnumerable<string> visibleIds, (long Generation, long CompletedAt)? import, Func<bool> importCurrent,
             Func<ChannelGroupSnapshot, CancellationToken, Task> read, CancellationToken token)
         {
             var previous = Volatile.Read(ref _lastRead);
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
+                token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
-                if (_lastRead != null && _lastRead != previous && _lastImportTime == importTime && _lastRead.Covers(visibleIds))
+                if (_lastRead != null && _lastRead != previous && _lastImport == import && _lastRead.Covers(visibleIds))
                     return _lastRead;
                 var current = new ChannelGroupSnapshot(visibleIds);
                 await read(current, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
                 current.UpdateConflicts(_conflicts);
-                _lastImportTime = importTime;
+                _lastImport = import;
                 Volatile.Write(ref _lastRead, current.CanShare ? current : null);
                 return current;
             }

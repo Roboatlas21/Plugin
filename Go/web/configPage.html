@@ -12553,6 +12553,7 @@
                     var previous = queue[queue.length - 1];
                     queue.push(edit);
                     function save(results) {
+                        checkVisit();
                         // Keep submitted pin edits retryable even if the configuration read fails.
                         var pending = defaultsState.unconfirmedGuidePins;
                         if (pending && pending.visit === visit) {
@@ -12564,6 +12565,7 @@
                         var latest = previous ? ApiClient.getPluginConfiguration(MoonfinConfig.pluginUniqueId) : Promise.resolve(read.value);
                         var saved;
                         return latest.then(function(config) {
+                            checkVisit();
                             Object.assign(config, fields);
                             saved = withGuidePinEdits(edit.profile, edit.base, config.DefaultUserSettings, edit.changedPins);
                             config.DefaultUserSettings = saved;
@@ -12573,7 +12575,7 @@
                             }
                             return ApiClient.updatePluginConfiguration(MoonfinConfig.pluginUniqueId, config);
                         }).then(function(result) {
-                            defaultsState.unconfirmedGuidePins = null;
+                            if (defaultsState.guideGroups === visit) defaultsState.unconfirmedGuidePins = null;
                             // Apply each queued edit relative to the form submitted just before it.
                             var previousPins = edit.profile.liveTvSavedFilters;
                             var rebased = saved;

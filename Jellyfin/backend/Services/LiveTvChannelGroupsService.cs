@@ -21,6 +21,7 @@ public sealed class LiveTvChannelGroupsService(
     IUserManager users, ITaskManager tasks, ILogger<LiveTvChannelGroupsService> logger,
     IHostApplicationLifetime lifetime, IDtoService dtos) : IDisposable
 {
+    // Each tuner type keeps its own snapshots and retained channel groups.
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
     private readonly GuideImportTracker _guideImport = new(tasks);
@@ -39,17 +40,17 @@ public sealed class LiveTvChannelGroupsService(
         // Jellyfin moved the User type between 10.10 and 10.11.
         var viewer = new Lazy<object>(() => typeof(IUserManager).GetMethod(nameof(IUserManager.GetUserById), [typeof(Guid)])!
             .Invoke(users, [userId]) ?? throw new InvalidOperationException("Guide user is unavailable"));
-        var channels = ChannelsWithGroupSupport(visible).ToArray();
+        var channelsByXtream = ChannelsWithGroupSupport(visible).ToLookup(c => IsNativeXtreamChannel(c.ExternalId));
         var result = new ChannelGroupResult();
-        var m3u = channels.Where(c => !IsNativeXtreamChannel(c.ExternalId)).ToArray();
-        if (m3u.Length != 0)
+        var m3u = channelsByXtream[false];
+        if (m3u.Any())
         {
             var snapshot = await _m3uReader.GetAsync(m3u.Select(c => c.ExternalId), import, ImportCurrent, ReadM3uAsync, token,
                 reuseVerifiedImport: true);
             snapshot.AddVisibleChannelsTo(result, m3u);
         }
-        var xtream = channels.Where(c => IsNativeXtreamChannel(c.ExternalId)).ToArray();
-        if (xtream.Length != 0)
+        var xtream = channelsByXtream[true];
+        if (xtream.Any())
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(XtreamGuideWait);
@@ -152,13 +153,13 @@ public sealed class LiveTvChannelGroupsService(
                 if (caches.Count == 1)
                 {
                     foreach (var channel in channels)
-                        result.Add(0, hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null,
+                        result.Add(hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null,
                             playlist: playlist);
                     continue;
                 }
 
                 foreach (var station in channels.GroupBy(channel => channel.Id, StringComparer.Ordinal))
-                    result.Add(0, hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
+                    result.Add(hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
                         playlist: playlist);
             }
         }
@@ -225,7 +226,7 @@ public sealed class LiveTvChannelGroupsService(
             token.ThrowIfCancellationRequested();
             request.Token.ThrowIfCancellationRequested();
             foreach (var channel in channels)
-                result.Add(1, channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
+                result.Add(channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
         }
         catch (Exception) when (!lifetime.ApplicationStopping.IsCancellationRequested)
         {

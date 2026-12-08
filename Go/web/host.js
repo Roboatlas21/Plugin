@@ -209,15 +209,18 @@
         },
         updatePluginConfiguration: function (id, config, guidePinKeys, hostFields) {
             Object.assign(config, hostFields || this.readHostFields());
-            return send('POST', getUrl('Moonfin/Admin/Configuration'), JSON.stringify(config), 'application/json').then(function () {
-                lastConfig = clone(config);
-                lastServerGuidePins = (config.DefaultUserSettings || {}).liveTvSavedFilters || [];
+            var payload = Object.assign({}, config);
+            delete payload.moonbaseDraftGuidePinBase;
+            delete payload.moonbaseDraftGuidePinKeys;
+            return send('POST', getUrl('Moonfin/Admin/Configuration'), JSON.stringify(payload), 'application/json').then(function () {
+                lastConfig = clone(payload);
+                lastServerGuidePins = (payload.DefaultUserSettings || {}).liveTvSavedFilters || [];
                 clearDraft();
             }, async function (error) {
                 Dashboard.hideLoadingMsg();
                 var status = error && error.status;
                 if (status === 401) {
-                    saveDraft(config, guidePinKeys);
+                    saveDraft(payload, guidePinKeys);
                 } else {
                     var detail = status === 400 ? await error.json().catch(function () { return null; }) : null;
                     toast((detail && detail.Error) || hostName + ' didn’t save the settings' + (status ? ' (status ' + status + ').' : '.'));

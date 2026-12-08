@@ -294,6 +294,28 @@ test('Go settings saves can replace a malformed legacy pin value', async () => {
     assert.deepEqual(Array.from(writes[1].keys), ['group:News']);
 });
 
+test('Go keeps restored shortcut draft metadata out of saves and the cached configuration', async () => {
+    for (const field of ['guidePinKeys', 'guidePinBase']) {
+        const config = { DefaultUserSettings: { liveTvSavedFilters: ['group:News'] } };
+        let draft = JSON.stringify({ savedAt: Date.now(), config, [field]: ['group:News'] });
+        const sessionStorage = { getItem: () => draft, removeItem() { draft = null; } };
+        const document = { addEventListener() {}, querySelector: () => null, getElementById: () => null };
+        const writes = [];
+        const tab = browser('Plex', document, async (_, init) => {
+            if (init.method !== 'POST') return { ok: false, status: 401 };
+            writes.push(JSON.parse(init.body));
+            return { ok: true };
+        }, { sessionStorage });
+        const marker = 'moonbaseDraft' + field[0].toUpperCase() + field.slice(1);
+        const restored = await tab.ApiClient.getPluginConfiguration();
+        assert.deepEqual(Array.from(restored[marker]), ['group:News']);
+        await tab.ApiClient.updatePluginConfiguration('', restored);
+        assert.equal(Object.hasOwn(writes[0], marker), false);
+        assert.equal(Object.hasOwn(await tab.ApiClient.getPluginConfiguration(), marker), false);
+        assert.equal(draft, null);
+    }
+});
+
 for (const direct of [false, true]) {
     test('Go restores a signed-out ' + (direct ? 'configuration' : 'dashboard') + ' save and queues its retry', async () => {
         const sonarr = { value: '' }, gate = deferred(), writes = [];

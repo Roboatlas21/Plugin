@@ -832,6 +832,30 @@ func TestAdminConfigurationRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAdminConfigurationDoesNotPersistOrReturnGuidePinDraftMetadata(t *testing.T) {
+	s := newTestServer()
+	const path = "/Moonfin/Admin/Configuration"
+	draft := M{"moonbaseDraftGuidePinKeys": []any{"group:News"}, "moonbaseDraftGuidePinBase": []any{"group:Sports"}}
+	wantValue(t, s.saveJSON(t.Context(), keyConfig, draft), nil)
+	code, returned := call(t, s, adminMain, "GET", path, "", nil)
+	wantValue(t, code, 200)
+	for field := range draft {
+		if _, exists := returned[field]; exists {
+			t.Errorf("GET returned browser-only field %q", field)
+		}
+	}
+
+	saveConfig(t, s, draft)
+	var saved M
+	_, err := s.loadJSON(t.Context(), keyConfig, &saved)
+	wantValue(t, err, nil)
+	for field := range draft {
+		if _, exists := saved[field]; exists {
+			t.Errorf("POST saved browser-only field %q", field)
+		}
+	}
+}
+
 func TestAdminUsersComeFromSyncedProfiles(t *testing.T) {
 	s := newTestServer()
 	for _, c := range []caller{userMain, userKids, adminMain} {

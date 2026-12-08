@@ -351,11 +351,12 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.False(afterMapping.Partial);
         Assert.Equal("News", Assert.Single(afterMapping.Groups[id]));
 
-        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.StartTimeUtc = _start.AddMinutes(7);
         _import.EndTimeUtc = _start.AddMinutes(10);
+        WriteCache("Local", 8);
         var afterImport = await service.GetAsync(_viewer, default);
         Assert.False(afterImport.Partial);
-        Assert.Equal("Sports", Assert.Single(afterImport.Groups[id]));
+        Assert.Equal("Local", Assert.Single(afterImport.Groups[id]));
     }
 
     [Fact]

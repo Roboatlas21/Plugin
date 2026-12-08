@@ -269,5 +269,6 @@ public class ChannelGroupTests
         (await waiting).AddVisibleChannelsTo(result, [("visible", station)]);
         Assert.True(result.Partial);
         Assert.Empty(result.Groups);
+        Assert.Empty(result.UnresolvedChannelIds!);
     }
 }

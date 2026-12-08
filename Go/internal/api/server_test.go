@@ -1474,6 +1474,10 @@ func TestPinAwareDevicesSeeAdminCopiesAndResets(t *testing.T) {
 	copySettings["keys"] = []string{"liveTvSavedFilters"}
 	postGuideSettings(t, s, adminMain, "/Moonfin/Admin/CopySettings", copySettings, 200)
 	postGuideSettings(t, s, other, "/Moonfin/Settings/Profile/mobile", M{"profile": M{"liveTvSavedFilters": []string{"group:Stale"}}}, 200)
+	code, mobile := call(t, s, other, "GET", "/Moonfin/Settings/Resolved/mobile", "", query)
+	wantValue(t, code, 200)
+	wantValue(t, mobile["liveTvSavedFilters"], []any{"group:News"})
+	wantValue(t, mobile["theme"], "dark")
 	wantValue(t, resolved("group:News")["theme"], "dark")
 
 	saveConfig(t, s, M{"DefaultUserSettings": M{"liveTvSavedFilters": []string{"group:Sports"}}})

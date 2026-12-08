@@ -1309,6 +1309,10 @@ func TestApplyDefaultsPicksProfilesTargetsAndKeys(t *testing.T) {
 		string(<-tv) != `{"type":"settingsUpdated"}` || string(<-phone) != `{"type":"settingsUpdated"}` {
 		t.Fatal("each connected device of the affected account should receive one settings update")
 	}
+	code, got = call(t, s, adminMain, "POST", "/Moonfin/Admin/ApplyDefaults", `{"profiles":["global"],"userIds":["3~32"]}`, nil)
+	if code != 200 || got["usersAffected"] != 0.0 || got["liveRefreshDeliveries"] != 0.0 || len(tv) != 0 || len(phone) != 0 {
+		t.Fatalf("applying defaults to a missing named profile refreshed another profile: %d %v", code, got)
+	}
 	main := env(userMain)
 	if profile(main, "global")["clockBehavior"] != "always" || profile(env(userKids), "global")["clockBehavior"] != "always" {
 		t.Fatalf("an account target must reach each of its profiles: %v", main)

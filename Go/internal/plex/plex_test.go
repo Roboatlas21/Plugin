@@ -15,6 +15,8 @@ import (
 type guideRoundTripper struct {
 	suffix     string
 	suffixPath string
+	body       string
+	bodyPath   string
 }
 
 func (rt guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -31,6 +33,9 @@ func (rt guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	if req.URL.Path == rt.suffixPath {
 		body += rt.suffix
+	}
+	if req.URL.Path == rt.bodyPath {
+		body = rt.body
 	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
@@ -52,6 +57,26 @@ func TestPlexGuideGroupsRequireOneJSONDocumentPerResponse(t *testing.T) {
 			if (err != nil) != wantError || (err == nil && len(groups) == 0) {
 				t.Errorf("path %q with suffix %q got groups %v and error %v", path, suffix, groups, err)
 			}
+		}
+	}
+}
+
+func TestPlexGuideGroupResponsesDistinguishMissingDataFromAnEmptyLineup(t *testing.T) {
+	for _, tc := range []struct {
+		path, body string
+		wantError  bool
+	}{
+		{"/", `null`, true},
+		{"/", `{"MediaProvider":null}`, true},
+		{"/", `{"MediaProvider":{}}`, false},
+		{"/lineups/plex/channels", `{}`, true},
+		{"/lineups/plex/channels", `{"MediaContainer":null}`, true},
+		{"/lineups/plex/channels", `{"MediaContainer":{"size":0}}`, false},
+	} {
+		c := &Companion{http: &http.Client{Transport: guideRoundTripper{body: tc.body, bodyPath: tc.path}}}
+		groups, err := c.LiveTvFreeGroups(t.Context(), "owner")
+		if (err != nil) != tc.wantError || len(groups) != 0 {
+			t.Errorf("path %q with body %s got groups %v and error %v", tc.path, tc.body, groups, err)
 		}
 	}
 }

@@ -647,7 +647,9 @@ func (s *Server) applyDefaults(w http.ResponseWriter, r *http.Request, req apply
 			refresh, indexed := savedByUser[userID]
 			if !indexed {
 				// Even an overwrite leaves users without stored settings inheriting defaults.
-				refresh = targets == nil || slices.ContainsFunc(targets, func(t adminTargetRef) bool { return t.userID == userID })
+				refresh = targets == nil || slices.ContainsFunc(targets, func(t adminTargetRef) bool {
+					return t.userID == userID && t.profile == ""
+				})
 			}
 			if refresh {
 				deliveries += s.notifyUser(userID, M{"type": "settingsUpdated"})

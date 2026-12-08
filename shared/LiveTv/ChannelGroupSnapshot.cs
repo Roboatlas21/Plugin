@@ -89,7 +89,11 @@ namespace Moonfin.LiveTv
                             (_recoveredPlaylistConflicts ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(id);
                     }
                     else
+                    {
+                        if (playlist != null && _channels.TryGetValue(id, out var observed) && observed.Playlist != playlist)
+                            playlist = null;
                         _ambiguous.TryAdd(id, playlist);
+                    }
                 }
             }
             foreach (var (id, playlist) in _ambiguous)

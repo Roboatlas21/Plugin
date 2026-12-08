@@ -136,6 +136,42 @@ public class ChannelGroupTests
         }
     }
 
+    [Fact]
+    public void AConflictSeenInAnotherPlaylistRequiresACompleteRead()
+    {
+        const string station = "shared";
+        var original = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
+        var conflict = new ChannelGroupSnapshot([station]);
+        conflict.Add(0, "first", station, ["Sports"], playlist: original);
+        conflict.Add(0, "second", station, ["News"], playlist: original);
+        conflict.UpdateConflicts(known);
+        Assert.Equal(original, known[station]);
+
+        var elsewhere = new ChannelGroupSnapshot([station]) { MissingTuner = true };
+        elsewhere.Add(0, "elsewhere", station, ["Kids"], playlist: other);
+        elsewhere.UpdateConflicts(known);
+
+        foreach (var missingTuner in new[] { true, false })
+        {
+            var retry = new ChannelGroupSnapshot([station]) { MissingTuner = missingTuner };
+            retry.Add(0, "first", station, ["News"], playlist: original);
+            retry.UpdateConflicts(known);
+            var result = new ChannelGroupResult();
+            retry.AddVisibleChannelsTo(result, [("visible", station)]);
+
+            Assert.Equal(missingTuner, result.Partial);
+            if (missingTuner)
+            {
+                Assert.Empty(result.Groups);
+                Assert.Empty(result.UnresolvedChannelIds!);
+            }
+            else Assert.Equal(["News"], result.Groups["visible"]);
+        }
+        Assert.Empty(known);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

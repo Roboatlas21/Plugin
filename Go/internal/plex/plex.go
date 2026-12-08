@@ -139,7 +139,7 @@ func (c *Companion) LiveTvFreeGroups(ctx context.Context, token string) ([]strin
 		return nil
 	}
 	var provider struct {
-		MediaProvider struct {
+		MediaProvider *struct {
 			Feature []struct {
 				Type              string `json:"type"`
 				GridChannelFilter []struct {
@@ -150,7 +150,7 @@ func (c *Companion) LiveTvFreeGroups(ctx context.Context, token string) ([]strin
 		} `json:"MediaProvider"`
 	}
 	var lineup struct {
-		MediaContainer struct {
+		MediaContainer *struct {
 			Channel []struct {
 				DRM  bool  `json:"drm"`
 				Keys []any `json:"genreRatingKeys"`
@@ -160,8 +160,14 @@ func (c *Companion) LiveTvFreeGroups(ctx context.Context, token string) ([]strin
 	if err := get("/", &provider); err != nil {
 		return nil, err
 	}
+	if provider.MediaProvider == nil {
+		return nil, errors.New("Plex guide response is missing its provider")
+	}
 	if err := get("/lineups/plex/channels", &lineup); err != nil {
 		return nil, err
+	}
+	if lineup.MediaContainer == nil {
+		return nil, errors.New("Plex guide response is missing its channel container")
 	}
 	used := map[string]bool{}
 	for _, channel := range lineup.MediaContainer.Channel {

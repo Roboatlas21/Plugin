@@ -107,7 +107,7 @@ func (s *Server) handleIcon(w http.ResponseWriter, r *http.Request) {
 // or works out, so a save never stores them.
 var derivedConfigKeys = []string{
 	"Messages", "UploadedThemes", "HasServiceAccount", "PushEnabled",
-	"moonbaseDraftGuidePinBase", "moonbaseDraftGuidePinKeys",
+	"moonbaseDraftGuidePinKeys",
 }
 
 // secretConfigKeys never go back to the page. It gets secretMask in place of
@@ -162,8 +162,24 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 	if d, ok := body["DefaultUserSettings"].(M); ok {
 		defaults := settings.Clean(d)
 		if raw := defaults["liveTvSavedFilters"]; raw != nil {
-			if _, ok := raw.([]any); !ok {
+			pins, ok := raw.([]any)
+			if !ok {
 				writeError(w, http.StatusBadRequest, "Expected a list of saved Live TV filters")
+				return
+			}
+			for index, pin := range pins {
+				key, ok := pin.(string)
+				if !ok {
+					writeError(w, http.StatusBadRequest, "Expected guide shortcut keys to be strings.")
+					return
+				}
+				if !settings.ValidSavedFilter(key) {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut at entry %d. Use a group or category key of up to 1,024 bytes.", index+1))
+					return
+				}
+			}
+			if !settings.ValidAdminPinCapacity(pins) {
+				writeError(w, http.StatusBadRequest, "Configure at most 1,000 shared guide pins.")
 				return
 			}
 		}
@@ -184,42 +200,6 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 	saved, err := s.loadPageConfig(ctx)
 	if err != nil {
 		storageFailed(w, r, err)
-		return
-	}
-	defaults, _ := body["DefaultUserSettings"].(M)
-	previousDefaults, _ := saved["DefaultUserSettings"].(M)
-	if pins, ok := defaults["liveTvSavedFilters"].([]any); ok {
-		previousPins, _ := previousDefaults["liveTvSavedFilters"].([]any)
-		// Already-stored invalid keys have no effect on the guide and can be dropped.
-		legacyInvalid := map[string]bool{}
-		for _, pin := range previousPins {
-			if key, ok := pin.(string); ok && settings.ValidSavedFilter(key) {
-				continue
-			}
-			if raw, err := json.Marshal(pin); err == nil {
-				legacyInvalid[string(raw)] = true
-			}
-		}
-		valid := make([]any, 0, len(pins))
-		for index, pin := range pins {
-			key, isString := pin.(string)
-			if isString && settings.ValidSavedFilter(key) {
-				valid = append(valid, key)
-				continue
-			}
-			if raw, err := json.Marshal(pin); err != nil || !legacyInvalid[string(raw)] {
-				if !isString {
-					writeError(w, http.StatusBadRequest, "Expected guide shortcut keys to be strings.")
-					return
-				}
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut at entry %d. Use a group or category key of up to 1,024 bytes.", index+1))
-				return
-			}
-		}
-		defaults["liveTvSavedFilters"] = valid
-	}
-	if !settings.ValidAdminPinCapacity(defaults["liveTvSavedFilters"], previousDefaults["liveTvSavedFilters"]) {
-		writeError(w, http.StatusBadRequest, "Configure at most 1,000 shared guide pins.")
 		return
 	}
 	for _, k := range secretConfigKeys {

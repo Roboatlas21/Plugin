@@ -26,22 +26,14 @@ internal static class GuidePinRules
     internal static List<string> ValidDistinctPins(List<string>? pins) =>
         pins?.Where(ValidKey).Distinct().ToList() ?? new List<string>();
 
-    internal static void ValidateAdminPins(List<string>? proposed, List<string>? previous, params List<string>?[] devicePins)
+    internal static void ValidateAdminPins(List<string>? pins, params List<string>?[] devicePins)
     {
-        VerifyXmlPins(proposed);
+        VerifyXmlPins(pins);
         foreach (var profilePins in devicePins) VerifyXmlPins(profilePins);
-        if (proposed == null) return;
-        HashSet<string>? retained = null;
-        foreach (var pin in proposed)
-        {
-            if (ValidKey(pin)) continue;
-            retained ??= new HashSet<string>(previous ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
-            if (!retained.Contains(pin))
-                throw new ArgumentException("Use a group or category guide shortcut key of up to 1,024 characters.");
-        }
-        if (proposed.Count <= MaxStoredKeys) return;
-        var pins = ValidDistinctPins(proposed);
-        if (pins.Count > MaxStoredKeys && !new HashSet<string>(ValidDistinctPins(previous), StringComparer.Ordinal).IsSupersetOf(pins))
+        if (pins == null) return;
+        if (pins.Any(pin => !ValidKey(pin)))
+            throw new ArgumentException("Use a group or category guide shortcut key of up to 1,024 characters.");
+        if (pins.Count > MaxStoredKeys && new HashSet<string>(pins, StringComparer.Ordinal).Count > MaxStoredKeys)
             throw new ArgumentException("Configure at most 1,000 shared guide pins.");
     }
 
@@ -101,10 +93,9 @@ internal static class GuidePinRules
             if (defaults?.Contains(filter!) == true && !exclusions.Contains(filter!)) exclusions.Add(filter!);
         }
         var storedTotal = personal.Count + exclusions.Count;
-        // A retained legacy admin list can be larger than the limit for a new configuration.
         if (action == "initializeIfAbsent")
         {
-            if (personal.Count > MaxStoredKeys || exclusions.Count > Math.Max(MaxStoredKeys, defaults?.Count ?? 0))
+            if (personal.Count > MaxStoredKeys || exclusions.Count > MaxStoredKeys)
                 throw new GuidePinLimitException();
         }
         else if (storedTotal > MaxStoredKeys && storedTotal > previousTotal)

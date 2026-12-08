@@ -243,27 +243,7 @@ func savedGlobalFilters(env M) []any {
 			return validGuidePins(raw)
 		}
 	}
-	// Older versions could persist pins on each device. Only use those lists
-	// until a canonical global list exists, including an explicitly empty one.
-	var legacy []any
-	seen := map[string]bool{}
-	for _, name := range Profiles[1:] {
-		profile, _ := env[name].(M)
-		switch raw := profile["liveTvSavedFilters"].(type) {
-		case []any, []string:
-			if legacy == nil {
-				legacy = []any{}
-			}
-			for _, valid := range validGuidePins(raw) {
-				pin := valid.(string)
-				if !seen[pin] {
-					legacy = append(legacy, pin)
-					seen[pin] = true
-				}
-			}
-		}
-	}
-	return legacy
+	return nil
 }
 
 func StoredSavedFilters(env M) []any {
@@ -271,11 +251,6 @@ func StoredSavedFilters(env M) []any {
 		return pins
 	}
 	return []any{}
-}
-
-// NormalizeStoredSavedFilters presents legacy device pins as the global setting used by current profiles.
-func NormalizeStoredSavedFilters(env M) {
-	preserveSavedFilters(env, savedGlobalFilters(env))
 }
 
 // An explicit admin Merge restores managed pins without making them personal.
@@ -316,35 +291,8 @@ func validGuidePins(raw any) []any {
 	return pins
 }
 
-// ValidAdminPinCapacity permits keeping or removing legacy pins above the
-// limit while preventing new pins until the list is within capacity.
-func ValidAdminPinCapacity(proposed, previous any) bool {
-	list, _ := proposed.([]any)
-	if len(list) <= maxSavedFilterKeys {
-		return true
-	}
-	pins := adminPinSet(list)
-	if len(pins) <= maxSavedFilterKeys {
-		return true
-	}
-	old, _ := previous.([]any)
-	retained := adminPinSet(old)
-	for pin := range pins {
-		if _, exists := retained[pin]; !exists {
-			return false
-		}
-	}
-	return true
-}
-
-func adminPinSet(list []any) map[string]struct{} {
-	pins := map[string]struct{}{}
-	for _, raw := range list {
-		if pin, ok := raw.(string); ok && ValidSavedFilter(pin) {
-			pins[pin] = struct{}{}
-		}
-	}
-	return pins
+func ValidAdminPinCapacity(pins []any) bool {
+	return len(pins) <= maxSavedFilterKeys || len(AdminSavedFilters(pins)) <= maxSavedFilterKeys
 }
 
 // EffectiveSavedFilters resolves current admin defaults and each user's customizations.
@@ -418,8 +366,7 @@ func ApplySavedFilterChange(env M, change SavedFilterChange) error {
 	storedTotal := len(personal) + len(excluded)
 	switch change.Action {
 	case "initializeIfAbsent":
-		// Automatic exclusions preserve the viewer's lineup even with retained legacy defaults.
-		if len(personal) > maxSavedFilterKeys || len(excluded) > max(maxSavedFilterKeys, len(change.Defaults)) {
+		if len(personal) > maxSavedFilterKeys || len(excluded) > maxSavedFilterKeys {
 			return ErrSavedFilterLimit
 		}
 	default:

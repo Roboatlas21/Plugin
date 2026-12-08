@@ -411,12 +411,17 @@ func TestGuidePinRetryNotifiesAfterIndexWriteFailure(t *testing.T) {
 	wantValue(t, string(<-events), `{"type":"settingsUpdated"}`)
 }
 
-func TestAdminGuidePinsRejectOversizedKeysWithoutChangingDefaults(t *testing.T) {
+func TestAdminGuidePinsEnforceLengthAndCapacityWithoutChangingDefaults(t *testing.T) {
 	s := newTestServer()
 	atLimit := "group:" + strings.Repeat("é", 509)
 	config := func(pin string) M { return M{"DefaultUserSettings": M{"liveTvSavedFilters": []string{pin}}} }
 	saveConfig(t, s, config(atLimit))
 	postGuideSettings(t, s, adminMain, "/Moonfin/Admin/Configuration", config(atLimit+"é"), 400)
+	tooMany := make([]string, 1001)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("group:%d", i)
+	}
+	postGuideSettings(t, s, adminMain, "/Moonfin/Admin/Configuration", M{"DefaultUserSettings": M{"liveTvSavedFilters": tooMany}}, 400)
 	assertResolvedGuidePins(t, s, other, nil, atLimit)
 }
 

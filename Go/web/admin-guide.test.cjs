@@ -124,7 +124,7 @@ test('Go preserves a signed-out edit across reload and clears the draft after re
             if (!signedIn) return { ok: false, status: 401 };
             if (request.method === 'POST') {
                 const config = JSON.parse(request.body);
-                assert.equal(config.moonbaseDraftGuidePinBase, undefined);
+                assert.equal(config.moonbaseDraftGuidePinKeys, undefined);
                 pins = config.DefaultUserSettings.liveTvSavedFilters;
             }
             return { ok: true, json: async () => ({ DefaultUserSettings: { liveTvSavedFilters: pins } }) };
@@ -134,16 +134,17 @@ test('Go preserves a signed-out edit across reload and clears the draft after re
     }
     const api = open();
     const edit = await api.getPluginConfiguration();
+    const changedPins = ['group:News', 'category:movies'];
     edit.DefaultUserSettings.liveTvSavedFilters = ['category:movies'];
     signedIn = false;
-    await assert.rejects(api.updatePluginConfiguration('', edit), /401/);
+    await assert.rejects(api.updatePluginConfiguration('', edit, changedPins), /401/);
 
     signedIn = true;
     const reopened = open();
     const restored = await reopened.getPluginConfiguration();
-    assert.deepEqual(Array.from(restored.moonbaseDraftGuidePinBase), ['group:News']);
+    assert.deepEqual(Array.from(restored.moonbaseDraftGuidePinKeys), changedPins);
     assert.deepEqual(Array.from(restored.DefaultUserSettings.liveTvSavedFilters), ['category:movies']);
-    await reopened.updatePluginConfiguration('', restored);
+    await reopened.updatePluginConfiguration('', restored, changedPins);
     assert.deepEqual(pins, ['category:movies']);
     assert.equal(storage.size, 0);
 });

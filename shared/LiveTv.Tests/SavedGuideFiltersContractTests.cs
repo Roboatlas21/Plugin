@@ -65,13 +65,6 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
             Assert.Equal(pins, resolved.LiveTvSavedFilters);
             Assert.DoesNotContain("LiveTvSavedFiltersXml", System.Text.Json.JsonSerializer.Serialize(defaults));
         }
-
-        using var legacy = new StringReader("""
-            <PluginConfiguration><DefaultUserSettings><LiveTvSavedFilters>
-            <string>group:Legacy</string></LiveTvSavedFilters></DefaultUserSettings></PluginConfiguration>
-            """);
-        var restoredLegacy = Assert.IsType<PluginConfiguration>(serializer.Deserialize(legacy));
-        Assert.Equal(["group:Legacy"], restoredLegacy.DefaultUserSettings!.LiveTvSavedFilters);
     }
 
     [Fact]
@@ -97,6 +90,8 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     public async Task PinLimitCountsPersonalPinsAndExclusionsAndRejectsTheWholeSave()
     {
         var pins = Enumerable.Range(0, 1000).Select(i => $"group:{i}").ToArray();
+        GuidePinRules.ValidateAdminPins([.. pins]);
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins([.. pins, "group:extra"]));
         await Edit("tv", "initializeIfAbsent", null, pins);
         await Assert.ThrowsAsync<GuidePinLimitException>(() => _service.SaveProfileAsync(_user, "mobile",
             new MoonfinSettingsProfile { LiveTvCategoryDisplay = "groups" }, savedFilterChange:

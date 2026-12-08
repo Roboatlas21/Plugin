@@ -168,12 +168,9 @@
             if (draft) {
                 lastConfig = draft.config;
                 var restored = clone(lastConfig);
-                lastServerGuidePins = draft.guidePinBase || (lastConfig.DefaultUserSettings || {}).liveTvSavedFilters || [];
                 if (Array.isArray(draft.guidePinKeys)) {
                     // The merged form includes untouched server pins. Replay only the submitted edits.
                     restored.moonbaseDraftGuidePinKeys = draft.guidePinKeys;
-                } else {
-                    restored.moonbaseDraftGuidePinBase = lastServerGuidePins;
                 }
                 fillArrFields(restored);
                 fillGamePaths(restored);
@@ -182,7 +179,6 @@
             }
             return this.getJSON(getUrl('Moonfin/Admin/Configuration')).then(function (config) {
                 lastConfig = config;
-                lastServerGuidePins = (config.DefaultUserSettings || {}).liveTvSavedFilters || [];
                 fillArrFields(config);
                 fillGamePaths(config);
                 fillLogUploadField(config);
@@ -210,24 +206,10 @@
         updatePluginConfiguration: function (id, config, guidePinKeys, hostFields) {
             Object.assign(config, hostFields || this.readHostFields());
             var payload = Object.assign({}, config);
-            delete payload.moonbaseDraftGuidePinBase;
             delete payload.moonbaseDraftGuidePinKeys;
             return send('POST', getUrl('Moonfin/Admin/Configuration'), JSON.stringify(payload), 'application/json').then(function () {
                 lastConfig = clone(payload);
-                var pins = (lastConfig.DefaultUserSettings || {}).liveTvSavedFilters;
-                if (Array.isArray(pins)) {
-                    // The Go write drops invalid legacy keys even when the rest of the save succeeds.
-                    var encoder = new TextEncoder();
-                    pins = pins.filter(function (key) {
-                        return typeof key === 'string' && encoder.encode(key).length <= 1024 &&
-                            ((key.startsWith('group:') && key.length > 6) ||
-                             (key.startsWith('category:') && key.length > 9));
-                    });
-                    lastConfig.DefaultUserSettings.liveTvSavedFilters = pins;
-                }
-                lastServerGuidePins = pins || [];
                 clearDraft();
-                return { liveTvSavedFilters: pins };
             }, async function (error) {
                 Dashboard.hideLoadingMsg();
                 var status = error && error.status;
@@ -280,7 +262,6 @@
     };
 
     var lastConfig = null;
-    var lastServerGuidePins = [];
     var draftOffered = false;
 
     function clone(value) {
@@ -301,7 +282,7 @@
     }
     function saveDraft(config, guidePinKeys) {
         try { sessionStorage.setItem(draftKey, JSON.stringify({
-            savedAt: Date.now(), config: config, guidePinBase: lastServerGuidePins, guidePinKeys: guidePinKeys
+            savedAt: Date.now(), config: config, guidePinKeys: guidePinKeys
         })); } catch (e) { /* the banner still explains */ }
     }
     function clearDraft() {

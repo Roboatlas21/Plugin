@@ -316,8 +316,8 @@ func validGuidePins(raw any) []any {
 	return pins
 }
 
-// ValidAdminPinCapacity permits unchanged legacy lists while preventing a new list
-// that is too large for a viewer to initialize with no personal pins.
+// ValidAdminPinCapacity permits keeping or removing legacy pins above the
+// limit while preventing new pins until the list is within capacity.
 func ValidAdminPinCapacity(proposed, previous any) bool {
 	list, _ := proposed.([]any)
 	if len(list) <= maxSavedFilterKeys {
@@ -328,7 +328,13 @@ func ValidAdminPinCapacity(proposed, previous any) bool {
 		return true
 	}
 	old, _ := previous.([]any)
-	return maps.Equal(pins, adminPinSet(old))
+	retained := adminPinSet(old)
+	for pin := range pins {
+		if _, exists := retained[pin]; !exists {
+			return false
+		}
+	}
+	return true
 }
 
 func adminPinSet(list []any) map[string]struct{} {

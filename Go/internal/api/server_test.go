@@ -470,7 +470,7 @@ func TestAdminGuidePinsRespectTheByteLimitAcrossConfigurationAndProfiles(t *test
 
 func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
 	s := newTestServer()
-	pins := make([]any, 1_001)
+	pins := make([]any, 1_002)
 	for i := range pins {
 		pins[i] = fmt.Sprintf("group:%d", i)
 	}
@@ -482,6 +482,10 @@ func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
 	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/global",
 		M{"profile": M{}, "liveTvSavedFilterChange": M{"action": "initializeIfAbsent", "filters": []string{}}}, http.StatusOK)
 	assertResolvedGuidePins(t, s, userMain, nil)
+	saveConfig(t, s, config(pins[:1_001]))
+	postGuideSettings(t, s, adminMain, path, config(pins), http.StatusBadRequest)
+	newPin := append(append([]any{}, pins[:1_000]...), "group:New")
+	postGuideSettings(t, s, adminMain, path, config(newPin), http.StatusBadRequest)
 	saveConfig(t, s, config(pins[:1_000]))
 	profilePath := "/Moonfin/Settings/Profile/global"
 	postGuideSettings(t, s, other, profilePath, guideEdit("initializeIfAbsent", []string{"group:Personal", "group:Other"}), http.StatusOK)

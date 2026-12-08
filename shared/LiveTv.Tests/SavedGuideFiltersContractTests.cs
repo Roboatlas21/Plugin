@@ -137,6 +137,10 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         var oversized = new List<string>(boundary) { "group:Overflow" };
         Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(oversized, null));
         GuidePinRules.ValidateAdminPins(oversized, oversized);
+        var legacy = new List<string>(oversized) { "group:Another" };
+        GuidePinRules.ValidateAdminPins(oversized, legacy);
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(legacy, oversized));
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins([.. boundary, "group:New"], legacy));
         GuidePinRules.ValidateAdminPins(boundary, oversized);
         Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(oversized, boundary));
         var initialized = GuidePinRules.Apply("initializeIfAbsent", null, [], boundary, null, null);

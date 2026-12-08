@@ -41,7 +41,7 @@ internal static class GuidePinRules
         }
         if (proposed.Count <= MaxStoredKeys) return;
         var pins = ValidDistinctPins(proposed);
-        if (pins.Count > MaxStoredKeys && !new HashSet<string>(pins, StringComparer.Ordinal).SetEquals(ValidDistinctPins(previous)))
+        if (pins.Count > MaxStoredKeys && !new HashSet<string>(ValidDistinctPins(previous), StringComparer.Ordinal).IsSupersetOf(pins))
             throw new ArgumentException("Configure at most 1,000 shared guide pins.");
     }
 

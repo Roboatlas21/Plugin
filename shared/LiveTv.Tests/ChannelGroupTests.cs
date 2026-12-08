@@ -22,6 +22,21 @@ public class ChannelGroupTests
         Assert.Equal(hasVisibleChannels ? [visibleId] : Array.Empty<string>(), result.UnresolvedChannelIds);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void AChannelWithoutAnExternalIdIsUnresolved(string? externalId)
+    {
+        var snapshot = new ChannelGroupSnapshot(Array.Empty<string>());
+        var result = new ChannelGroupResult();
+
+        snapshot.AddVisibleChannelsTo(result, [("viewer-channel", externalId!)]);
+
+        Assert.True(result.Partial);
+        Assert.Empty(result.Groups);
+        Assert.Equal(["viewer-channel"], result.UnresolvedChannelIds);
+    }
+
     [Fact]
     public void ConflictingTunersOnlyRecoverWhenTheExactStationReturns()
     {

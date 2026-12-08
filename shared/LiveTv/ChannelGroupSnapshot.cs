@@ -175,19 +175,21 @@ namespace Moonfin.LiveTv
         {
             foreach (var channel in channels)
             {
-                if (string.IsNullOrEmpty(channel.ExternalId) || _ambiguous.ContainsKey(channel.ExternalId) ||
-                    !_channels.TryGetValue(channel.ExternalId, out var source) || source.ExternalId != channel.ExternalId)
+                var externalId = channel.ExternalId;
+                var ambiguous = externalId != null && _ambiguous.ContainsKey(externalId);
+                if (string.IsNullOrEmpty(externalId) || ambiguous ||
+                    !_channels.TryGetValue(externalId, out var source) || source.ExternalId != externalId)
                 {
                     // The tuner may return no channels after losing its cache.
                     result.Partial = true;
                     result.UnresolvedChannelIds ??= new List<string>();
                     // A duplicate channel ID has no safe group. Only a missing tuner result
                     // can reuse the viewer's previous group.
-                    if (!_ambiguous.ContainsKey(channel.ExternalId))
+                    if (!ambiguous)
                         result.UnresolvedChannelIds.Add(channel.ClientId);
                     continue;
                 }
-                if (_incompleteGroups.Contains(channel.ExternalId))
+                if (_incompleteGroups.Contains(externalId))
                 {
                     result.Partial = true;
                     (result.UnresolvedChannelIds ??= new List<string>()).Add(channel.ClientId);

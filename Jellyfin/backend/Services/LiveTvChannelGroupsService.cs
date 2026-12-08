@@ -92,11 +92,15 @@ public sealed class LiveTvChannelGroupsService(
     }
 
     // Jellyfin lists its built-in tuners under the service name "Emby".
-    private static IEnumerable<(string ClientId, string ExternalId)> ChannelsWithGroupSupport(IEnumerable<BaseItem> visible) =>
-        visible.OfType<LiveTvChannel>()
-            .Where(c => c.ServiceName == "Emby" && c.ExternalId is { } id
-                && (id.StartsWith("m3u_", StringComparison.Ordinal) || IsNativeXtreamChannel(id)))
-            .Select(c => (c.Id.ToString("N"), c.ExternalId));
+    private static IEnumerable<(string ClientId, string ExternalId)> ChannelsWithGroupSupport(IEnumerable<BaseItem> visible)
+    {
+        foreach (var channel in visible.OfType<LiveTvChannel>())
+        {
+            if (channel.ServiceName == "Emby" && channel.ExternalId is { } id &&
+                (id.StartsWith("m3u_", StringComparison.Ordinal) || IsNativeXtreamChannel(id)))
+                yield return (channel.Id.ToString("N"), id);
+        }
+    }
 
     private IReadOnlyList<BaseItemDto> GetVisibleChannelDtos(IReadOnlyList<BaseItem> channels, DtoOptions options, Lazy<object> viewer)
     {

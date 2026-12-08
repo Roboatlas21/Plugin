@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [master]
+    branches: [ci/coderabbit-clean-a122f0d]
   pull_request:
     branches: [master]
 

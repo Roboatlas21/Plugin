@@ -6,8 +6,7 @@ name: Moonbase Go
 
 on:
   push:
-    branches: [master]
-    paths: ['Go/**', 'shared/SmartSearch/**', 'shared/Seasonal/seasonal-holidays.json', '.github/workflows/moonbase-go.yml']
+    branches: [ci/coderabbit-clean-a122f0d]
   pull_request:
     branches: [master]
     paths: ['Go/**', 'shared/SmartSearch/**', 'shared/Seasonal/seasonal-holidays.json', '.github/workflows/moonbase-go.yml']

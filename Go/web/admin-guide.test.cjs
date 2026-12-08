@@ -332,11 +332,17 @@ function settingsPage(emby, defaultsState, api, form, globals = {}, loadDraft = 
 
 async function openMoonbaseSettings(api) {
     const config = await api.getPluginConfiguration();
-    const guideGroups = {}, defaultsState = { active: 'global', guideGroups, profiles: { global: config.DefaultUserSettings } };
+    const guideGroups = { names: [] }, defaultsState = { active: 'global', guideGroups, profiles: { global: config.DefaultUserSettings } };
     const loadDraft = pageSection('defaultsState.guidePinBase = config.', "defaultsState.active = 'global';");
     const save = settingsPage(false, defaultsState, api, { querySelector: () => ({ value: '' }), querySelectorAll: () => [] },
         { config, guideGroups, window: { moonbaseHost: { name: 'Plex' } } }, loadDraft);
-    return { save, get profile() { return defaultsState.profiles.global; } };
+    return { save, get profile() { return defaultsState.profiles.global; }, guideHtml() {
+        const root = { innerHTML: '', querySelectorAll: () => [] };
+        vm.runInNewContext(pageFunction(page, 'renderDefaultGuideGroups') + '\nrenderDefaultGuideGroups(defaultsState.profiles.global);', {
+            defaultsState, document: { querySelector: () => root }, defaultGuideCategories: [], guideKeyEncoder: null, esc: value => value,
+        });
+        return root.innerHTML;
+    } };
 }
 
 test('Go confirms only the guide shortcuts retained by a successful save', async () => {
@@ -516,6 +522,7 @@ for (const direct of [false, true]) {
         signedIn = true;
         const restored = await openMoonbaseSettings(open());
         assert.deepEqual(Array.from(restored.profile.liveTvSavedFilters), direct ? ['category:movies'] : ['category:movies', 'group:Sports']);
+        assert.equal(checked(restored.guideHtml(), 'group:News'), false);
         const first = restored.save();
         await nextTurn();
         sonarr.value = 'https://submitted.example';

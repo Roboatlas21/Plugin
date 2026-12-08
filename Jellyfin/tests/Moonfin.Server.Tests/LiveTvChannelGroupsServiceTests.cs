@@ -625,14 +625,21 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Equal("News", Assert.Single(recovered.Groups[_native.Id.ToString("N")]));
     }
 
-    [Fact]
-    public async Task AProviderCacheWarmedByAnEarlierImportIsRefreshed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AProviderCacheWarmedByAnEarlierImportIsRefreshed(bool throwsAfterPublishingCache)
     {
         List<ChannelInfo>? cache = null;
         var inheritedCache = true;
         using var service = Service(_ => [_native], loadXtream: async (enableCache, token) =>
         {
-            if (_calls == 1) return cache = await _pending.Task.WaitAsync(token);
+            if (_calls == 1)
+            {
+                cache = await _pending.Task.WaitAsync(token);
+                if (throwsAfterPublishingCache) throw new InvalidOperationException("Adapter failed after publishing the cache");
+                return cache;
+            }
             inheritedCache = enableCache;
             return enableCache && cache != null ? cache : Stations("Sports");
         });

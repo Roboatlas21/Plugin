@@ -11525,6 +11525,11 @@
                     if (Array.isArray(defaultsState.guidePinBase)) {
                         defaultsState.guidePinBase.forEach(function(key) { if (typeof key === 'string') knownPins.add(key); });
                     }
+                    // A restored draft can remove a shortcut absent from both the draft and discovery.
+                    var pending = defaultsState.unconfirmedGuidePins;
+                    if (pending && pending.visit === defaultsState.guideGroups) {
+                        pending.keys.forEach(function(key) { if (typeof key === 'string') knownPins.add(key); });
+                    }
                     var categories = new Map(defaultGuideCategories.map(function(category) {
                         return ['category:' + category[0], category[1]];
                     }));

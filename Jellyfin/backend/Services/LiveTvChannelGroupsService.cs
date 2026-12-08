@@ -211,9 +211,17 @@ public sealed class LiveTvChannelGroupsService(
             if (!importCurrent()) return;
             using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
             request.CancelAfter(XtreamProviderWait);
-            var channels = await xtream.GetChannels(!_refreshXtreamCache, request.Token);
-            // This read can change the adapter's cache even after Moonfin discards its result.
-            _refreshXtreamCache = !importCurrent() || request.IsCancellationRequested;
+            List<ChannelInfo> channels;
+            try
+            {
+                channels = await xtream.GetChannels(!_refreshXtreamCache, request.Token);
+                _refreshXtreamCache = false;
+            }
+            finally
+            {
+                // The adapter can publish its cache even when the call fails or its result is discarded.
+                _refreshXtreamCache |= !importCurrent() || request.IsCancellationRequested;
+            }
             token.ThrowIfCancellationRequested();
             request.Token.ThrowIfCancellationRequested();
             foreach (var channel in channels)

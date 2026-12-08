@@ -100,7 +100,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Null(stored.Mobile?.LiveTvCategoryDisplay);
         Assert.Equal(pins, stored.Global!.LiveTvSavedFilters);
         var exclude = Change("remove", "group:managed");
-        Assert.Throws<GuidePinLimitException>(() => MoonfinSettingsService.ApplySavedFilterChange(stored, exclude, ["group:managed"]));
+        Assert.Throws<GuidePinLimitException>(() => GuidePinSettings.ApplyChange(stored, exclude, ["group:managed"]));
         Assert.Empty(stored.LiveTvSavedFilterExclusions!);
         await Edit("tv", "remove", pins[0]);
         await Edit("tv", "add", "group:extra");

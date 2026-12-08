@@ -9,6 +9,15 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.9",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.9/Moonfin.Server-3.1.1.9.zip",
+        "checksum": "A0D3F6B023FF28259E92AA24BBBC83F9",
+        "changelog": "The guide stays responsive when an M3U source stalls and avoids restoring channel groups that conflict. Copy Settings can clear pins, the shared-pin picker shows its limit, and the Plex guide checks for oversized responses.",
+        "timestamp": "2026-12-08T20:38:08Z",
+        "dependencies": []
+      },
+      {
         "version": "3.1.1.8",
         "targetAbi": "10.10.0.0",
         "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.8/Moonfin.Server-3.1.1.8.zip",

@@ -170,14 +170,17 @@ test('discovery keeps keyboard focus on the same guide shortcut', async () => {
 test('Plex guide picker uses provider groups and keeps edits; failure and Silo remain safe', async () => {
     const atLimit = 'group:' + 'é'.repeat(509);
     const tooLong = atLimit + 'x';
+    const unsavedLong = tooLong + 'y';
     const plex = picker('Plex', ['category:premiere', 'group:Legacy', atLimit, tooLong],
-        [['Sports', 'Sports', 'News'], ['News']]);
+        [['Sports', 'Sports', 'News', unsavedLong.slice('group:'.length)], ['News']]);
     await plex.reload();
     assert.deepEqual(plex.calls, ['https://moonbase.test/Moonfin/Defaults?includeLiveTvGroups=true']);
     assert.equal(checked(plex.root.innerHTML, 'category:premiere'), true);
     assert.equal(checked(plex.root.innerHTML, 'group:Legacy'), true);
     assert.equal(checked(plex.root.innerHTML, atLimit), true);
     assert.ok(plex.root.innerHTML.includes('data-guide-filter="' + tooLong + '" disabled'));
+    assert.equal(checked(plex.root.innerHTML, tooLong), true);
+    assert.equal(checked(plex.root.innerHTML, unsavedLong), false);
     assert.equal((plex.root.innerHTML.match(/data-guide-filter="group:Sports"/g) || []).length, 1);
     plex.root.inputs = [
         { checked: false, getAttribute: () => 'category:premiere' },
@@ -259,6 +262,39 @@ function settingsPage(emby, defaultsState, api, form, globals = {}, loadDraft = 
     const save = vm.runInNewContext(code, context);
     return () => save(form);
 }
+
+test('closing a Jellyfin view or a browser page cancels a queued save', async () => {
+    const register = pageSection('function endGuideGroupsVisit()', "document.addEventListener('pageshow'");
+    for (const event of ['viewhide', 'pagehide']) {
+        const handlers = new Map();
+        const addEventListener = (name, handler) => handlers.set(name, handler);
+        const resumed = [];
+        const page = { getClientRects: () => [1], dispatchEvent: event => resumed.push(event.type) };
+        const form = { addEventListener, getElementById: () => page, querySelector: () => ({ value: '' }), querySelectorAll: () => [] };
+        const state = { guideGroups: {}, profiles: { global: {} } };
+        const posted = deferred(), settle = deferred();
+        let writes = 0;
+        const api = {
+            async getPluginConfiguration() { return {}; },
+            async updatePluginConfiguration() { writes++; posted.resolve(); await settle.promise; },
+        };
+        const save = settingsPage(false, state, api, form, { window: { addEventListener }, CustomEvent: class {
+            constructor(type) { this.type = type; }
+        } }, register);
+        const first = save();
+        await posted.promise;
+        const queued = assert.rejects(save(), /Settings page changed/);
+        await nextTurn();
+        handlers.get(event)({ target: { id: 'MoonfinConfigPage' }, ...(event === 'pagehide' ? { persisted: true } : {}) });
+        settle.resolve();
+        await first;
+        await queued;
+        assert.equal(writes, 1);
+        handlers.get('pageshow')({ persisted: false });
+        handlers.get('pageshow')({ persisted: true });
+        assert.deepEqual(resumed, ['pageshow']);
+    }
+});
 
 async function openMoonbaseSettings(api) {
     const config = await api.getPluginConfiguration();

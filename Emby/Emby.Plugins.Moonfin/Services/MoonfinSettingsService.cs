@@ -493,9 +493,9 @@ namespace Emby.Plugins.Moonfin.Services
                     }
                     settings.SetProfile(profileName, profile);
                 }
-                else if (existingProfile != null)
+                else if (!pinsOnly && existingProfile != null)
                     MergeProfile(existingProfile, profile);
-                else
+                else if (!pinsOnly)
                     settings.SetProfile(profileName, profile);
 
                 PreserveSavedFilters(settings, storedSavedFilters);

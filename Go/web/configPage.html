@@ -11147,6 +11147,23 @@
                 });
             }
 
+            function endGuideGroupsVisit() {
+                defaultsState.guideGroups = { names: [], message: '' };
+            }
+
+            document.addEventListener('viewhide', function(e) {
+                if (e.target.id === 'MoonfinConfigPage') endGuideGroupsVisit();
+            });
+            window.addEventListener('pagehide', function(e) {
+                if (typeof e.persisted === 'boolean') endGuideGroupsVisit();
+            });
+            window.addEventListener('pageshow', function(e) {
+                if (!e.persisted) return;
+                var page = document.getElementById('MoonfinConfigPage');
+                if (page && page.getClientRects().length) {
+                    page.dispatchEvent(new CustomEvent('pageshow', { bubbles: true }));
+                }
+            });
             document.addEventListener('pageshow', function(e) {
                 if (e.target.id !== 'MoonfinConfigPage') return;
 
@@ -11526,7 +11543,7 @@
                     function checkbox(key, label) {
                         var tooLong = (guideKeyEncoder ? guideKeyEncoder.encode(key).length : key.length) > 1024;
                         var selected = current && current.has(key) ? current.get(key) : saved.includes(key);
-                        var state = tooLong ? ' disabled' : selected ? ' checked' : '';
+                        var state = (tooLong ? ' disabled' : '') + (selected ? ' checked' : '');
                         return '<label style="display:flex;align-items:center;gap:8px;padding:5px 3px;">' +
                             '<input type="checkbox" data-guide-filter="' + esc(key) + '"' + state + '><span>' +
                             esc(label) + (tooLong ? ' (too long to pin)' : '') + '</span></label>';

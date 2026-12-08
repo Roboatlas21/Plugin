@@ -55,9 +55,11 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             if (m.Name == "get_Type") return "xtream-library";
             Assert.Equal("GetChannels", m.Name);
             Interlocked.Increment(ref _calls);
+            var response = loadXtream != null
+                ? loadXtream((CancellationToken)args![1]!)
+                : _tunerReady ? Task.FromResult(Stations("New")) : _pending.Task;
             _started.TrySetResult();
-            if (loadXtream != null) return loadXtream((CancellationToken)args![1]!);
-            return _tunerReady ? Task.FromResult(Stations("New")) : _pending.Task;
+            return response;
         });
         return new(
             RecordingHostProxy.Create<ILiveTvManager>((_, args) => new QueryResult<BaseItem> { Items = channels(((LiveTvChannelQuery)args![0]!).UserId) }),

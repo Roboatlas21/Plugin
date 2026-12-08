@@ -492,6 +492,25 @@ func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
 	assertResolvedGuidePins(t, s, other, nil, "group:Personal")
 }
 
+func TestGuidePinEditDoesNotCreateAnEmptyDeviceProfile(t *testing.T) {
+	s := newTestServer()
+	const path = "/Moonfin/Settings/Profile/tv"
+	postGuideSettings(t, s, userMain, path, guideEdit("add", "group:News"), http.StatusOK)
+	code, prefs := call(t, s, userMain, "GET", "/Moonfin/Settings", "", nil)
+	wantValue(t, code, http.StatusOK)
+	if _, exists := prefs["tv"]; exists {
+		t.Errorf("a pins-only save created an empty TV profile: %v", prefs["tv"])
+	}
+	assertResolvedGuidePins(t, s, userMain, nil, "group:News")
+
+	edit := guideEdit("add", "group:Sports")
+	edit["profile"] = M{"theme": "dark"}
+	postGuideSettings(t, s, userMain, path, edit, http.StatusOK)
+	_, prefs = call(t, s, userMain, "GET", "/Moonfin/Settings", "", nil)
+	wantValue(t, prefs["tv"], M{"theme": "dark"})
+	assertResolvedGuidePins(t, s, userMain, nil, "group:News", "group:Sports")
+}
+
 func TestAdminConfigurationRemovesOnlyMalformedPinsAlreadyStored(t *testing.T) {
 	s := newTestServer()
 	malformed := M{"legacy": []any{"value"}}

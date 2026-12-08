@@ -565,11 +565,11 @@ public class MoonfinSettingsService
                 settings.SetProfile(profileName, profile);
                 existingProfile = null;
             }
-            else if (existingProfile != null)
+            else if (!pinsOnly && existingProfile != null)
             {
                 MergeProfile(existingProfile, profile);
             }
-            else
+            else if (!pinsOnly)
             {
                 settings.SetProfile(profileName, profile);
             }

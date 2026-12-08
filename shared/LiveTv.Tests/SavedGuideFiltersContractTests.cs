@@ -361,6 +361,21 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     }
 
     [Fact]
+    public async Task AGlobalPinEditDoesNotCreateOtherwiseAbsentDeviceProfiles()
+    {
+        await Edit("tv", "add", "group:News");
+        var stored = (await Read())!;
+        Assert.Null(stored.Tv);
+        Assert.Equal(["group:News"], stored.Global!.LiveTvSavedFilters);
+
+        await _service.SaveProfileAsync(_user, "tv", new() { ClockBehavior = "never" },
+            savedFilterChange: Change("add", "group:Sports"));
+        stored = (await Read())!;
+        Assert.Equal("never", stored.Tv!.ClockBehavior);
+        Assert.Equal(["group:News", "group:Sports"], stored.Global!.LiveTvSavedFilters);
+    }
+
+    [Fact]
     public async Task AdminCopyAndProfileDeletionPreserveSavedPins()
     {
         var to = Guid.NewGuid();

@@ -270,7 +270,13 @@ func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
 			}
 			cfg := configFrom(stored)
 			change.Defaults = settings.AdminSavedFilters(cfg.Defaults["liveTvSavedFilters"])
-			updated := settings.SaveProfile(env, name, cleaned, clientID, serverKeys(cfg), time.Now())
+			// A pin-only edit writes shared settings and leaves absent device profiles alone.
+			delete(cleaned, "liveTvSavedFilters")
+			targetProfile := name
+			if len(cleaned) == 0 {
+				targetProfile = "global"
+			}
+			updated := settings.SaveProfile(env, targetProfile, cleaned, clientID, serverKeys(cfg), time.Now())
 			if err := settings.ApplySavedFilterChange(updated, change); err != nil {
 				return nil, err
 			}

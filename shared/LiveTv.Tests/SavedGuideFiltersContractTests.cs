@@ -390,4 +390,30 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Null(settings.Tv);
         Assert.Equal(["group:News"], settings.Global!.LiveTvSavedFilters);
     }
+
+#if !MOONFIN_EMBY_TESTS
+    [Fact]
+    public async Task AGuidePinEditDoesNotPropagateAnExistingMobileHomeRow()
+    {
+        MoonfinHomeSectionConfig Row(string label) => new()
+        {
+            Kind = "pluginDynamic", PluginSource = "custom", PluginSection = "my-row", PluginDisplayText = label,
+        };
+        var settings = new MoonfinUserSettings
+        {
+            Global = new() { HomeSections = [Row("Global label")] },
+            Mobile = new() { HomeSections = [Row("Mobile label")] },
+        };
+        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(settings));
+
+        await Edit("mobile", "add", "group:Sports");
+        var stored = (await Read())!;
+        Assert.Equal("Global label", Assert.Single(stored.Global!.HomeSections!).PluginDisplayText);
+        Assert.Equal("Mobile label", Assert.Single(stored.Mobile!.HomeSections!).PluginDisplayText);
+
+        await _service.SaveProfileAsync(_user, "mobile", new() { HomeSections = [Row("New label")] },
+            savedFilterChange: Change("add", "group:News"));
+        Assert.Equal("New label", Assert.Single((await Read())!.Global!.HomeSections!).PluginDisplayText);
+    }
+#endif
 }

@@ -54,7 +54,8 @@ public sealed class LiveTvChannelGroupsService(
             deadline.CancelAfter(XtreamGuideWait);
             try
             {
-                var snapshot = await _xtreamReader.GetAsync(xtream.Select(c => c.ExternalId), import, ImportCurrent, ReadXtreamAsync, deadline.Token)
+                var snapshot = await _xtreamReader.GetAsync(xtream.Select(c => c.ExternalId), import, ImportCurrent,
+                        (result, providerToken) => ReadXtreamAsync(result, ImportCurrent, providerToken), deadline.Token)
                     .WaitAsync(deadline.Token);
                 snapshot.AddVisibleChannelsTo(result, xtream);
             }
@@ -136,9 +137,18 @@ public sealed class LiveTvChannelGroupsService(
 
             var agreementScope = caches.Count > 1 ? caches[0].HostId : null;
             foreach (var (hostId, channels) in caches)
-            foreach (var channel in channels)
-                result.Add(0, hostId, channel?.Id, channel?.ChannelGroup is { } group ? [group] : null,
-                    agreementScope: agreementScope);
+            {
+                if (agreementScope == null)
+                {
+                    foreach (var channel in channels)
+                        result.Add(0, hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null);
+                    continue;
+                }
+
+                foreach (var station in channels.GroupBy(channel => channel.Id, StringComparer.Ordinal))
+                    result.Add(0, hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
+                        agreementScope: agreementScope);
+            }
         }
     }
 
@@ -173,7 +183,7 @@ public sealed class LiveTvChannelGroupsService(
             ?? throw new JsonException("Expected an imported channel list");
     }
 
-    private async Task ReadXtreamAsync(ChannelGroupSnapshot result, CancellationToken token)
+    private async Task ReadXtreamAsync(ChannelGroupSnapshot result, Func<bool> importCurrent, CancellationToken token)
     {
         try
         {
@@ -186,12 +196,12 @@ public sealed class LiveTvChannelGroupsService(
             // Let the adapter warm its own cache after the viewer's deadline. The reader still
             // allows a single outstanding call and discards results for a canceled viewer.
             token.ThrowIfCancellationRequested();
+            if (!importCurrent()) return;
             using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
             request.CancelAfter(XtreamProviderWait);
-            var before = _guideImport.State();
             var channels = await xtream.GetChannels(!_refreshXtreamCache, request.Token);
             // This read can change the adapter's cache even after Moonfin discards its result.
-            _refreshXtreamCache = _guideImport.State() != before || request.IsCancellationRequested;
+            _refreshXtreamCache = !importCurrent() || request.IsCancellationRequested;
             token.ThrowIfCancellationRequested();
             request.Token.ThrowIfCancellationRequested();
             foreach (var channel in channels)

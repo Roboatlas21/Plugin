@@ -33,16 +33,17 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private static List<ChannelInfo> Stations(string group) => [new() { Id = "xtream_42", TunerHostId = "native", ChannelGroup = group }];
     private void WriteCache(string group, int minute) => WriteCache(group, _start.AddMinutes(minute));
     private void WriteCache(string group, DateTime writtenAt) => WriteHostCache("first", _m3u, group, writtenAt);
-    private void WriteHostCache(string hostId, LiveTvChannel channel, string group, DateTime writtenAt) {
+    private void WriteHostCache(string hostId, LiveTvChannel channel, string group, DateTime writtenAt, params string[] additionalGroups) {
         var path = Path.Combine(_cache.FullName, hostId + "_channels");
-        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new[] { new { Id = channel.ExternalId, ChannelGroup = group } }));
+        var rows = new[] { group }.Concat(additionalGroups).Select(name => new { Id = channel.ExternalId, ChannelGroup = name });
+        File.WriteAllText(path, JsonSerializer.Serialize(rows));
         File.SetLastWriteTimeUtc(path, writtenAt);
     }
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null,
         Func<bool, CancellationToken, Task<List<ChannelInfo>>>? loadXtream = null,
-        Func<TaskResult>? readHistory = null)
+        Func<TaskResult>? readHistory = null, Action? onFindXtream = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -64,7 +65,11 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         });
         return new(
             RecordingHostProxy.Create<ILiveTvManager>((_, args) => new QueryResult<BaseItem> { Items = channels(((LiveTvChannelQuery)args![0]!).UserId) }),
-            RecordingHostProxy.Create<ITunerHostManager>((_, _) => new[] { tuner }),
+            RecordingHostProxy.Create<ITunerHostManager>((_, _) =>
+            {
+                onFindXtream?.Invoke();
+                return new[] { tuner };
+            }),
             RecordingHostProxy.Create<IServerConfigurationManager>((m, _) => m.Name switch {
                 "get_ApplicationPaths" => RecordingHostProxy.Create<IServerApplicationPaths>((_, _) => _cache.FullName),
                 "GetConfiguration" => new LiveTvOptions { TunerHosts = configuredTuners ?? [new() { Id = "first", Type = "m3u" }, new() { Id = "native", Type = "xtream-library" }] },
@@ -329,21 +334,25 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(" News ", false)]
-    [InlineData("Sports", true)]
-    public async Task RepeatedM3uSourcesOnlyPublishAgreedGroups(string secondGroup, bool partial)
+    [InlineData(" News ", false, false)]
+    [InlineData("Sports", false, true)]
+    [InlineData(" News ", true, false)]
+    [InlineData("Kids", true, true)]
+    public async Task RepeatedM3uSourcesOnlyPublishAgreedGroups(string secondGroup, bool multiple, bool partial)
     {
         using var service = Service(_ => [_m3u], configuredTuners: [
             new() { Id = "first", Type = "m3u", Url = "https://example.test/channels.m3u" },
             new() { Id = "second", Type = "m3u", Url = "https://example.test/channels.m3u" },
         ]);
-        WriteHostCache("second", _m3u, secondGroup, _start.AddMinutes(1));
+        var extra = multiple ? new[] { "Weather" } : [];
+        WriteHostCache("first", _m3u, "News", _start.AddMinutes(1), extra);
+        WriteHostCache("second", _m3u, secondGroup, _start.AddMinutes(1), extra);
 
         var result = await service.GetAsync(_viewer, default);
 
         Assert.Equal(partial, result.Partial);
         if (partial) Assert.Empty(result.Groups);
-        else Assert.Equal(["News"], result.Groups[_m3u.Id.ToString("N")]);
+        else Assert.Equal(new[] { "News" }.Concat(extra), result.Groups[_m3u.Id.ToString("N")]);
     }
 
     [Fact]
@@ -481,5 +490,28 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.False(inheritedCache);
         Assert.False(afterImport.Partial);
         Assert.Equal("Sports", Assert.Single(afterImport.Groups[_native.Id.ToString("N")]));
+    }
+
+    [Fact]
+    public async Task AnImportStartingBeforeTheProviderReadDoesNotWarmAnOldCache()
+    {
+        var findCount = 0;
+        List<ChannelInfo>? cached = null;
+        using var service = Service(_ => [_native], loadXtream: (enableCache, _) =>
+        {
+            if (findCount == 1) return Task.FromResult(cached = Stations("News"));
+            return Task.FromResult(enableCache && cached != null ? cached : Stations("Sports"));
+        }, onFindXtream: () =>
+        {
+            if (++findCount == 1) _beginImport!();
+        });
+
+        Assert.True((await service.GetAsync(_viewer, default)).Partial);
+        _import.StartTimeUtc = DateTime.UtcNow;
+        _import.EndTimeUtc = _import.StartTimeUtc.AddSeconds(1);
+        var current = await service.GetAsync(_viewer, default);
+
+        Assert.False(current.Partial);
+        Assert.Equal("Sports", Assert.Single(current.Groups[_native.Id.ToString("N")]));
     }
 }

@@ -593,12 +593,15 @@ public class MoonfinSettingsService
             settings.SchemaVersion = 2;
 
             MoveContentHidingToGlobal(settings, storedHiddenContinueWatching, storedHiddenNextUp);
-            PropagateCustomHomeSectionsAcrossProfiles(
-                settings,
-                savedProfile,
-                RemovedCustomHomeSections(
-                    customSectionsBefore,
-                    CustomHomeSectionIds(savedProfile)));
+            if (!pinsOnly)
+            {
+                PropagateCustomHomeSectionsAcrossProfiles(
+                    settings,
+                    savedProfile,
+                    RemovedCustomHomeSections(
+                        customSectionsBefore,
+                        CustomHomeSectionIds(savedProfile)));
+            }
 
             settingsChanged = SettingsDiffer(beforeComparisonJson, settings);
 

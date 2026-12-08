@@ -83,6 +83,9 @@ public sealed class LiveTvChannelGroupsService(
                 UnresolvedChannelIds = ChannelsWithGroupSupport(visible).Select(c => c.ClientId).ToList(),
             };
             refreshed.SetChannels(GetVisibleChannelDtos(visible, options, viewer));
+            if (before.Active && !visible.Select(channel => channel.Id).SequenceEqual(
+                liveTv.GetInternalChannels(query, options, token).Items.Select(channel => channel.Id)))
+                continue;
             if (_guideImport.State() == before) return refreshed;
         }
         return new ChannelGroupResult { Partial = true };
@@ -239,13 +242,13 @@ public sealed class LiveTvChannelGroupsService(
             tasks.TaskExecuting += OnTaskExecuting;
         }
 
-        public (long Generation, long CompletedAt, bool Ready) State()
+        public (long Generation, long CompletedAt, bool Ready, bool Active) State()
         {
             lock (_lock)
             {
                 var import = _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == "RefreshGuide");
-                if (import == null) return (_generation, 0, true);
-                if (import.State != TaskState.Idle) return (_generation, 0, false);
+                if (import == null) return (_generation, 0, true, false);
+                if (import.State != TaskState.Idle) return (_generation, 0, false, true);
                 TaskResult? result;
                 try
                 {
@@ -253,12 +256,12 @@ public sealed class LiveTvChannelGroupsService(
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    return (_generation, 0, false);
+                    return (_generation, 0, false, false);
                 }
                 // Jellyfin records the execution start after raising TaskExecuting and may publish
                 // the result without raising TaskCompleted if writing its task history fails.
-                if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return (_generation, 0, false);
-                return (_generation, result?.EndTimeUtc.Ticks ?? 0, true);
+                if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return (_generation, 0, false, false);
+                return (_generation, result?.EndTimeUtc.Ticks ?? 0, true, false);
             }
         }
 

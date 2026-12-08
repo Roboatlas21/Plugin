@@ -201,11 +201,17 @@ namespace Moonfin.LiveTv
     // Overlapping requests can share a tuner read if it covers their channels.
     internal sealed class ChannelGroupReader
     {
+        private sealed class WaitingReaders
+        {
+            public ((long Generation, long CompletedAt)? Import, ChannelGroupSnapshot Snapshot)? Completed { get; set; }
+        }
+
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
         private readonly Dictionary<string, Guid?> _conflicts = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         private bool _conflictHistoryOverflow;
         private readonly Dictionary<string, ChannelGroupSnapshot.Source> _verified = new(StringComparer.Ordinal);
         private readonly Queue<string> _retainedOrder = new();
+        private WaitingReaders _waitingReaders = new();
         private ChannelGroupSnapshot? _lastRead;
         private (long Generation, long CompletedAt)? _lastImport;
         private (long Generation, long CompletedAt)? _verifiedImport;
@@ -216,6 +222,7 @@ namespace Moonfin.LiveTv
             Func<ChannelGroupSnapshot, CancellationToken, Task> read, CancellationToken token, bool reuseVerifiedImport = false)
         {
             var previous = Volatile.Read(ref _lastRead);
+            var waiting = Volatile.Read(ref _waitingReaders);
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
@@ -231,6 +238,8 @@ namespace Moonfin.LiveTv
                 if (_lastRead != null && _lastImport == import &&
                     (_lastRead != previous || (cacheImport && _lastReadVerified)) && _lastRead.Covers(visibleIds))
                     return _lastRead;
+                if (waiting.Completed is { } completed && completed.Import == import && completed.Snapshot.Covers(visibleIds))
+                    return completed.Snapshot;
 
                 var current = new ChannelGroupSnapshot(visibleIds);
                 if (cacheImport && _verified.Count != 0)
@@ -252,6 +261,12 @@ namespace Moonfin.LiveTv
                 _lastReadVerified = fullyVerified;
                 var share = _verified.Count + current.ChannelCount <= ChannelGroupSnapshot.MaxSharedChannels;
                 Volatile.Write(ref _lastRead, share ? current : null);
+                if (!share && current.CanShare)
+                {
+                    // Only viewers already waiting can reuse this read. Later callers can retry missing stations.
+                    var waitingReaders = Interlocked.Exchange(ref _waitingReaders, new WaitingReaders());
+                    waitingReaders.Completed = (import, current);
+                }
                 return current;
             }
             finally { _gate.Release(); }

@@ -109,4 +109,35 @@ public class ChannelGroupTests
         Assert.Equal(["News"], recovered.Groups["visible"]);
         Assert.Empty(known);
     }
+
+    [Fact]
+    public async Task WaitingViewersCanShareALargePartialReadWithoutPreventingARetry()
+    {
+        var reader = new ChannelGroupReader();
+        var verified = Enumerable.Range(0, 60_000).Select(i => $"m3u_{i}").ToArray();
+        var visible = verified.Append("m3u_offline").ToArray();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        async Task Read(ChannelGroupSnapshot snapshot, CancellationToken token)
+        {
+            reads++;
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            foreach (var id in verified) snapshot.Add(0, "local", id, null);
+            snapshot.MissingTuner = true;
+        }
+
+        Task<ChannelGroupSnapshot> Request() => reader.GetAsync(visible, (1, 1), () => true, Read, default, reuseVerifiedImport: true);
+        var first = Request();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var waiting = Request();
+        release.SetResult();
+
+        var results = await Task.WhenAll(first, waiting);
+        Assert.Same(results[0], results[1]);
+        Assert.Equal(1, reads);
+        Assert.False((await Request()).HasVerifiedGroups);
+        Assert.Equal(2, reads);
+    }
 }

@@ -43,14 +43,15 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null,
         Func<bool, CancellationToken, Task<List<ChannelInfo>>>? loadXtream = null,
-        Func<TaskResult?>? readHistory = null, Action? onFindXtream = null)
+        Func<TaskResult?>? readHistory = null, Action? onFindXtream = null, Func<TaskState>? taskState = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
         WriteCache("News", 1);
         var task = RecordingHostProxy.Create<IScheduledTask>((_, _) => "RefreshGuide");
         var worker = RecordingHostProxy.Create<IScheduledTaskWorker>((m, _) => m.Name switch {
-            "get_ScheduledTask" => task, "get_State" => TaskState.Idle, "get_LastExecutionResult" => readHistory == null ? _import : readHistory(),
+            "get_ScheduledTask" => task, "get_State" => taskState?.Invoke() ?? TaskState.Idle,
+            "get_LastExecutionResult" => readHistory == null ? _import : readHistory(),
             _ => throw new NotSupportedException(m.Name)
         });
         var tuner = RecordingHostProxy.Create<ITunerHost>((m, args) => {
@@ -282,6 +283,34 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         var channel = JsonSerializer.SerializeToElement(Assert.Single(result.Channels));
         Assert.Equal(final.Id.ToString("N"), channel.GetProperty("Id").GetString());
         Assert.Equal(final.Id.ToString("N"), Assert.Single(result.UnresolvedChannelIds!));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunningImportCanChangeTheLineupWithoutChangingTaskState(bool keepsChanging)
+    {
+        var replacement = Channel("m3u_replacement");
+        BaseItem[] visible = [_m3u];
+        var dtoPasses = 0;
+        using var service = Service(_ => visible, taskState: () => TaskState.Running, onBuildDtos: () =>
+        {
+            if (++dtoPasses == 1) visible = [replacement];
+            else if (keepsChanging) visible = [Channel("m3u_replaced_again")];
+        });
+
+        var result = await service.GetAsync(_viewer, default);
+
+        Assert.True(result.Partial);
+        Assert.False(result.Supported);
+        Assert.Equal(2, dtoPasses);
+        if (keepsChanging) Assert.Empty(result.Channels);
+        else
+        {
+            var channel = JsonSerializer.SerializeToElement(Assert.Single(result.Channels));
+            Assert.Equal(replacement.Id.ToString("N"), channel.GetProperty("Id").GetString());
+            Assert.Equal(replacement.Id.ToString("N"), Assert.Single(result.UnresolvedChannelIds!));
+        }
     }
 
     [Fact]

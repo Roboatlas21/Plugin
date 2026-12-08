@@ -527,7 +527,8 @@ public class MoonfinSettingsService
                 settings.LiveTvSavedFilterExclusions?.RemoveAll(managedPins.Contains);
             // Full-profile saves must not mutate the shared shortcut list.
             profile.LiveTvSavedFilters = null;
-            var managedPinsOnly = managedPins != null && !HasAnyProfileValues(profile);
+            var pinsOnly = !replace && (managedPins != null || savedFilterChange != null || guidePinSource != null)
+                && !HasAnyProfileValues(profile);
 
             if (settings.NeedsMigration)
             {
@@ -604,8 +605,7 @@ public class MoonfinSettingsService
             var serialized = JsonSerializer.Serialize(settings, _jsonOptions);
             AtomicFile.WriteAllText(filePath, serialized);
             saved = settings;
-            saveGeneration = (savedFilterChange == null && !managedPinsOnly) || profile.HideWatchedInRecentRows.HasValue
-                ? NextSaveGeneration(userId) : (long?)null;
+            saveGeneration = pinsOnly ? null : NextSaveGeneration(userId);
         }
         finally
         {

@@ -479,10 +479,10 @@ func TestAdminGuidePinCapacityAllowsEmptyGuideInitialization(t *testing.T) {
 	postGuideSettings(t, s, adminMain, path, config(pins), http.StatusBadRequest)
 	wantValue(t, s.saveJSON(t.Context(), keyConfig, config(pins)), nil)
 	saveConfig(t, s, config(pins))
-	saveConfig(t, s, config(pins[:1_000]))
 	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/global",
 		M{"profile": M{}, "liveTvSavedFilterChange": M{"action": "initializeIfAbsent", "filters": []string{}}}, http.StatusOK)
 	assertResolvedGuidePins(t, s, userMain, nil)
+	saveConfig(t, s, config(pins[:1_000]))
 	profilePath := "/Moonfin/Settings/Profile/global"
 	postGuideSettings(t, s, other, profilePath, guideEdit("initializeIfAbsent", []string{"group:Personal", "group:Other"}), http.StatusOK)
 	assertResolvedGuidePins(t, s, other, nil, "group:Personal", "group:Other")

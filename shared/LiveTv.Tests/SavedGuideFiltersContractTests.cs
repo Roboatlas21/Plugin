@@ -92,6 +92,11 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         var initialized = GuidePinRules.Apply("initializeIfAbsent", null, [], boundary, null, null);
         Assert.Empty(initialized!.Value.Personal);
         Assert.Equal(boundary, initialized.Value.Exclusions);
+        var initializedFromLegacyDefaults = GuidePinRules.Apply("initializeIfAbsent", null, [], oversized, null, null);
+        Assert.Empty(initializedFromLegacyDefaults!.Value.Personal);
+        Assert.Equal(oversized, initializedFromLegacyDefaults.Value.Exclusions);
+        Assert.Throws<GuidePinLimitException>(() => GuidePinRules.Apply("add", "group:New", null, oversized,
+            initializedFromLegacyDefaults.Value.Personal, initializedFromLegacyDefaults.Value.Exclusions));
 
         var imported = GuidePinRules.Apply("initializeIfAbsent", null, ["group:Personal", "group:Other"], boundary, null, null);
         Assert.Equal(["group:Personal", "group:Other"], imported!.Value.Personal);
@@ -303,6 +308,37 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
 
         config.DefaultUserSettings!.HideWatchedInRecentRows = true;
         Assert.Equal(1, await service.MergeDefaultsAsync(config, ["global"], ["hideWatchedInRecentRows"], [_user]));
+        Assert.True(calls > 0);
+    }
+
+    [Fact]
+    public async Task PinOperationsOnlySyncNativeHideWatchedWhenAlsoSavingOrdinarySettings()
+    {
+#if MOONFIN_EMBY_TESTS
+        var service = _service;
+#else
+        var provider = RecordingHostProxy.Create<IServiceProvider>((_, _) => null);
+        var service = new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path, provider);
+#endif
+        var source = Guid.NewGuid();
+        await service.SaveProfileAsync(_user, "tv", new() { HideWatchedInRecentRows = true });
+        await service.SaveProfileAsync(_user, "global", new() { HideWatchedInRecentRows = false });
+        await service.SaveProfileAsync(source, "global", new() { HideWatchedInRecentRows = true },
+            savedFilterChange: Change("add", "group:News"));
+        var calls = 0;
+        service.BeforeNativeSyncWaitForTesting = _ => calls++;
+
+        Assert.Equal(1, await service.CopySettingsAsync(source, [_user], ["global"], ["liveTvSavedFilters"], replace: false));
+        Assert.Equal(0, calls);
+        Assert.Equal(["group:News"], (await Read())!.Global!.LiveTvSavedFilters);
+
+        await service.SaveProfileAsync(_user, "tv", new() { LiveTvCategoryDisplay = "groups" },
+            savedFilterChange: Change("add", "group:Sports"));
+        Assert.True(calls > 0);
+        calls = 0;
+
+        Assert.Equal(1, await service.CopySettingsAsync(source, [_user], ["global"],
+            ["liveTvSavedFilters", "hideWatchedInRecentRows"], replace: false));
         Assert.True(calls > 0);
     }
 

@@ -244,6 +244,38 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.True(result.Partial);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondRefreshWhileBuildingFallbackDtosDiscardsTheIntermediateLineup(bool keepsChanging)
+    {
+        var intermediate = Channel("xtream_99");
+        var final = Channel("xtream_100");
+        BaseItem[] visible = [_m3u];
+        var dtoPasses = 0;
+        using var service = Service(_ => visible, onBuildDtos: () =>
+        {
+            dtoPasses++;
+            if (dtoPasses > 2 && !keepsChanging) return;
+            visible = dtoPasses == 1 ? [intermediate] : [final];
+            _import.EndTimeUtc = _start.AddMinutes(5 * (dtoPasses + 1));
+        });
+
+        var result = await service.GetAsync(_viewer, default);
+
+        Assert.True(result.Partial);
+        Assert.Equal(3, dtoPasses);
+        if (keepsChanging)
+        {
+            Assert.Empty(result.Channels);
+            Assert.False(result.Supported);
+            return;
+        }
+        var channel = JsonSerializer.SerializeToElement(Assert.Single(result.Channels));
+        Assert.Equal(final.Id.ToString("N"), channel.GetProperty("Id").GetString());
+        Assert.Equal(final.Id.ToString("N"), Assert.Single(result.UnresolvedChannelIds!));
+    }
+
     [Fact]
     public async Task RewritingTheTunerCacheDoesNotReplaceGroupsFromTheCompletedImport()
     {

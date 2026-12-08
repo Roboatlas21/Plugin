@@ -399,8 +399,8 @@ func ApplySavedFilterChange(env M, change SavedFilterChange) error {
 	storedTotal := len(personal) + len(excluded)
 	switch change.Action {
 	case "initializeIfAbsent":
-		// Automatic exclusions preserve the viewer's existing lineup during first sync.
-		if len(personal) > maxSavedFilterKeys || len(excluded) > maxSavedFilterKeys {
+		// Automatic exclusions preserve the viewer's lineup even with retained legacy defaults.
+		if len(personal) > maxSavedFilterKeys || len(excluded) > max(maxSavedFilterKeys, len(change.Defaults)) {
 			return ErrSavedFilterLimit
 		}
 	default:

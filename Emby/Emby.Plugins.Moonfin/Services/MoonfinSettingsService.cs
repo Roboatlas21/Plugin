@@ -472,7 +472,8 @@ namespace Emby.Plugins.Moonfin.Services
                     settings.LiveTvSavedFilterExclusions?.RemoveAll(managedPins.Contains);
                 // Full-profile saves must not mutate the shared shortcut list.
                 profile.LiveTvSavedFilters = null;
-                var managedPinsOnly = managedPins != null && !HasAnyProfileValues(profile);
+                var pinsOnly = !replace && (managedPins != null || savedFilterChange != null || guidePinSource != null)
+                    && !HasAnyProfileValues(profile);
                 if (settings.NeedsMigration) settings = MigrateV1ToV2(settings);
 
                 var beforeComparisonJson = SerializeForComparison(settings);
@@ -518,8 +519,7 @@ namespace Emby.Plugins.Moonfin.Services
                 var serialized = JsonSerializer.Serialize(settings, _jsonOptions);
                 await Task.Run(() => AtomicFile.WriteAllText(filePath, serialized)).ConfigureAwait(false);
                 saved = settings;
-                saveGeneration = (savedFilterChange == null && !managedPinsOnly) || profile.HideWatchedInRecentRows.HasValue
-                    ? NextSaveGeneration(userId) : (long?)null;
+                saveGeneration = pinsOnly ? null : NextSaveGeneration(userId);
             }
             finally
             {

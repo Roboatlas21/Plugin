@@ -28,8 +28,9 @@ public sealed class LiveTvChannelGroupsService(
 
     internal async Task<ChannelGroupResult> GetAsync(Guid userId, CancellationToken token)
     {
-        var import = _guideImport.Current();
-        bool ImportCurrent() => import.HasValue && _guideImport.Current() == import;
+        var initial = _guideImport.State();
+        (long Generation, long CompletedAt)? import = initial.Ready ? (initial.Generation, initial.CompletedAt) : null;
+        bool ImportCurrent() => initial.Ready && _guideImport.State() == initial;
         var query = new LiveTvChannelQuery { UserId = userId, AddCurrentProgram = false };
         var options = new DtoOptions(false) { EnableImages = true, EnableUserData = true, AddCurrentProgram = false };
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
@@ -69,14 +70,19 @@ public sealed class LiveTvChannelGroupsService(
         }
 
         // A refresh can replace channels while their groups or DTOs are being read.
-        visible = liveTv.GetInternalChannels(query, options, token).Items;
-        var refreshed = new ChannelGroupResult
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            Partial = true,
-            UnresolvedChannelIds = ChannelsWithGroupSupport(visible).Select(c => c.ClientId).ToList(),
-        };
-        refreshed.SetChannels(GetVisibleChannelDtos(visible, options, viewer));
-        return refreshed;
+            var before = _guideImport.State();
+            visible = liveTv.GetInternalChannels(query, options, token).Items;
+            var refreshed = new ChannelGroupResult
+            {
+                Partial = true,
+                UnresolvedChannelIds = ChannelsWithGroupSupport(visible).Select(c => c.ClientId).ToList(),
+            };
+            refreshed.SetChannels(GetVisibleChannelDtos(visible, options, viewer));
+            if (_guideImport.State() == before) return refreshed;
+        }
+        return new ChannelGroupResult { Partial = true };
     }
 
     // Jellyfin lists its built-in tuners under the service name "Emby".
@@ -211,18 +217,18 @@ public sealed class LiveTvChannelGroupsService(
             tasks.TaskExecuting += OnTaskExecuting;
         }
 
-        public (long Generation, long CompletedAt)? Current()
+        public (long Generation, long CompletedAt, bool Ready) State()
         {
             lock (_lock)
             {
                 var import = _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == "RefreshGuide");
-                if (import == null) return (_generation, 0);
-                if (import.State != TaskState.Idle) return null;
+                if (import == null) return (_generation, 0, true);
+                if (import.State != TaskState.Idle) return (_generation, 0, false);
                 var result = import.LastExecutionResult;
                 // Jellyfin records the execution start after raising TaskExecuting and may publish
                 // the result without raising TaskCompleted if writing its task history fails.
-                if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return null;
-                return (_generation, result?.EndTimeUtc.Ticks ?? 0);
+                if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return (_generation, 0, false);
+                return (_generation, result?.EndTimeUtc.Ticks ?? 0, true);
             }
         }
 

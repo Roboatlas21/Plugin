@@ -645,10 +645,12 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         });
 
         Assert.True((await service.GetAsync(_viewer, default)).Partial);
+        Assert.Equal(0, _calls);
         _import.StartTimeUtc = DateTime.UtcNow;
         _import.EndTimeUtc = _import.StartTimeUtc.AddSeconds(1);
         var current = await service.GetAsync(_viewer, default);
 
+        Assert.Equal(1, _calls);
         Assert.False(current.Partial);
         Assert.Equal("Sports", Assert.Single(current.Groups[_native.Id.ToString("N")]));
     }

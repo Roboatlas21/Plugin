@@ -587,7 +587,7 @@ public class MoonfinSettingsService
             savedPins = ApplySavedFilterChange(settings, savedFilterChange, AdminGuidePins(MoonfinPlugin.Instance?.Configuration));
 
             // Update metadata
-            StripServerWideKeys(settings);
+            if (!pinsOnly) StripServerWideKeys(settings);
             settings.LastUpdated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             settings.LastUpdatedBy = clientId ?? "unknown";
             settings.SchemaVersion = 2;

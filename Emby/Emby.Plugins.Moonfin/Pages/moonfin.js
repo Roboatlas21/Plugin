@@ -7083,7 +7083,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
     };
 
     View.prototype.onPause = function () {
-        guideGroupsVisit++;
         var view = this.view;
         if (view.__moonfinState && view.__moonfinState.timer) {
             clearInterval(view.__moonfinState.timer);

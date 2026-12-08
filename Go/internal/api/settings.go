@@ -273,10 +273,12 @@ func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
 			// A pin-only edit writes shared settings and leaves absent device profiles alone.
 			delete(cleaned, "liveTvSavedFilters")
 			targetProfile := name
+			keys := serverKeys(cfg)
 			if len(cleaned) == 0 {
 				targetProfile = "global"
+				keys = settings.ServerKeys{}
 			}
-			updated := settings.SaveProfile(env, targetProfile, cleaned, clientID, serverKeys(cfg), time.Now())
+			updated := settings.SaveProfile(env, targetProfile, cleaned, clientID, keys, time.Now())
 			if err := settings.ApplySavedFilterChange(updated, change); err != nil {
 				return nil, err
 			}

@@ -511,6 +511,17 @@ func TestGuidePinEditDoesNotCreateAnEmptyDeviceProfile(t *testing.T) {
 	assertResolvedGuidePins(t, s, userMain, nil, "group:News", "group:Sports")
 }
 
+func TestGuidePinOnlyEditDoesNotStripAnExistingPersonalKey(t *testing.T) {
+	s := newTestServer()
+	const storedKey = "test-personal-key"
+	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/global", M{"profile": M{"tmdbApiKey": storedKey}}, http.StatusOK)
+	saveConfig(t, s, M{"TmdbApiKey": storedKey})
+	postGuideSettings(t, s, userMain, "/Moonfin/Settings/Profile/tv", guideEdit("add", "group:News"), http.StatusOK)
+	saveConfig(t, s, M{"TmdbApiKey": "different-test-server-key"})
+	_, prefs := call(t, s, userMain, "GET", "/Moonfin/Settings", "", nil)
+	wantValue(t, prefs["global"].(M)["tmdbApiKey"], storedKey)
+}
+
 func TestAdminConfigurationRemovesOnlyMalformedPinsAlreadyStored(t *testing.T) {
 	s := newTestServer()
 	malformed := M{"legacy": []any{"value"}}

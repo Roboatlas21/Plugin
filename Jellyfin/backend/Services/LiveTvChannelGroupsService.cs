@@ -23,6 +23,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
     private readonly GuideImportTracker _guideImport = new(tasks);
+    private bool _refreshXtreamCache;
     private static readonly TimeSpan XtreamGuideWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan XtreamProviderWait = TimeSpan.FromSeconds(30);
 
@@ -133,9 +134,11 @@ public sealed class LiveTvChannelGroupsService(
                 caches.Add((host.Id, channels.Where(channel => result.IncludesVisibleId(channel?.Id)).ToArray()));
             }
 
+            var agreementScope = caches.Count > 1 ? caches[0].HostId : null;
             foreach (var (hostId, channels) in caches)
             foreach (var channel in channels)
-                result.Add(0, hostId, channel?.Id, channel?.ChannelGroup is { } group ? [group] : null);
+                result.Add(0, hostId, channel?.Id, channel?.ChannelGroup is { } group ? [group] : null,
+                    agreementScope: agreementScope);
         }
     }
 
@@ -185,7 +188,10 @@ public sealed class LiveTvChannelGroupsService(
             token.ThrowIfCancellationRequested();
             using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
             request.CancelAfter(XtreamProviderWait);
-            var channels = await xtream.GetChannels(true, request.Token);
+            var before = _guideImport.State();
+            var channels = await xtream.GetChannels(!_refreshXtreamCache, request.Token);
+            // This read can change the adapter's cache even after Moonfin discards its result.
+            _refreshXtreamCache = _guideImport.State() != before || request.IsCancellationRequested;
             token.ThrowIfCancellationRequested();
             request.Token.ThrowIfCancellationRequested();
             foreach (var channel in channels)
@@ -224,7 +230,15 @@ public sealed class LiveTvChannelGroupsService(
                 var import = _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == "RefreshGuide");
                 if (import == null) return (_generation, 0, true);
                 if (import.State != TaskState.Idle) return (_generation, 0, false);
-                var result = import.LastExecutionResult;
+                TaskResult? result;
+                try
+                {
+                    result = import.LastExecutionResult;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return (_generation, 0, false);
+                }
                 // Jellyfin records the execution start after raising TaskExecuting and may publish
                 // the result without raising TaskCompleted if writing its task history fails.
                 if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return (_generation, 0, false);

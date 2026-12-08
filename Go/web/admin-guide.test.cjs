@@ -263,39 +263,6 @@ function settingsPage(emby, defaultsState, api, form, globals = {}, loadDraft = 
     return () => save(form);
 }
 
-test('closing a Jellyfin view or a browser page cancels a queued save', async () => {
-    const register = pageSection('function endGuideGroupsVisit()', "document.addEventListener('pageshow'");
-    for (const event of ['viewhide', 'pagehide']) {
-        const handlers = new Map();
-        const addEventListener = (name, handler) => handlers.set(name, handler);
-        const resumed = [];
-        const page = { getClientRects: () => [1], dispatchEvent: event => resumed.push(event.type) };
-        const form = { addEventListener, getElementById: () => page, querySelector: () => ({ value: '' }), querySelectorAll: () => [] };
-        const state = { guideGroups: {}, profiles: { global: {} } };
-        const posted = deferred(), settle = deferred();
-        let writes = 0;
-        const api = {
-            async getPluginConfiguration() { return {}; },
-            async updatePluginConfiguration() { writes++; posted.resolve(); await settle.promise; },
-        };
-        const save = settingsPage(false, state, api, form, { window: { addEventListener }, CustomEvent: class {
-            constructor(type) { this.type = type; }
-        } }, register);
-        const first = save();
-        await posted.promise;
-        const queued = assert.rejects(save(), /Settings page changed/);
-        await nextTurn();
-        handlers.get(event)({ target: { id: 'MoonfinConfigPage' }, ...(event === 'pagehide' ? { persisted: true } : {}) });
-        settle.resolve();
-        await first;
-        await queued;
-        assert.equal(writes, 1);
-        handlers.get('pageshow')({ persisted: false });
-        handlers.get('pageshow')({ persisted: true });
-        assert.deepEqual(resumed, ['pageshow']);
-    }
-});
-
 async function openMoonbaseSettings(api) {
     const config = await api.getPluginConfiguration();
     const guideGroups = {}, defaultsState = { active: 'global', guideGroups, profiles: { global: config.DefaultUserSettings } };

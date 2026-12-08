@@ -51,8 +51,8 @@ namespace Moonfin.LiveTv
         internal const int MaxSharedChannels = 100_000;
         private const int MaxGroupsPerChannel = 256;
         private readonly HashSet<string> _visibleIds;
-        private readonly Dictionary<string, (int Adapter, string? HostId, string ExternalId, HashSet<string> Groups)> _channels =
-            new Dictionary<string, (int, string?, string, HashSet<string>)>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (int Adapter, string? HostId, string ExternalId, HashSet<string> Groups, string? AgreementScope)> _channels =
+            new Dictionary<string, (int, string?, string, HashSet<string>, string?)>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _reused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -113,16 +113,22 @@ namespace Moonfin.LiveTv
             }
         }
 
-        public void Add(int adapter, string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false)
+        public void Add(int adapter, string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false,
+            string? agreementScope = null)
         {
             if (externalId == null || !IncludesVisibleId(externalId) || _ambiguous.Contains(externalId)) return;
             if (!_channels.TryGetValue(externalId, out var source))
             {
-                source = (adapter, hostId, externalId, new HashSet<string>(StringComparer.Ordinal));
+                source = (adapter, hostId, externalId, new HashSet<string>(StringComparer.Ordinal), agreementScope);
                 _channels.Add(externalId, source);
             }
             else if (source.Adapter != adapter || source.HostId != hostId || source.ExternalId != externalId)
             {
+                // Two complete M3U caches for the same playlist may agree on the exact station.
+                if (!incomplete && !_incompleteGroups.Contains(externalId) && agreementScope != null &&
+                    source.Adapter == adapter && source.ExternalId == externalId && source.AgreementScope == agreementScope &&
+                    source.Groups.SetEquals((labels ?? Array.Empty<string>()).Where(label => !string.IsNullOrWhiteSpace(label)).Select(label => label.Trim())))
+                    return;
                 _channels.Remove(externalId);
                 _ambiguous.Add(externalId);
                 return;

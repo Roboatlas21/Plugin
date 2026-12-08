@@ -41,14 +41,15 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null,
-        Func<CancellationToken, Task<List<ChannelInfo>>>? loadXtream = null)
+        Func<bool, CancellationToken, Task<List<ChannelInfo>>>? loadXtream = null,
+        Func<TaskResult>? readHistory = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
         WriteCache("News", 1);
         var task = RecordingHostProxy.Create<IScheduledTask>((_, _) => "RefreshGuide");
         var worker = RecordingHostProxy.Create<IScheduledTaskWorker>((m, _) => m.Name switch {
-            "get_ScheduledTask" => task, "get_State" => TaskState.Idle, "get_LastExecutionResult" => _import,
+            "get_ScheduledTask" => task, "get_State" => TaskState.Idle, "get_LastExecutionResult" => readHistory == null ? _import : readHistory(),
             _ => throw new NotSupportedException(m.Name)
         });
         var tuner = RecordingHostProxy.Create<ITunerHost>((m, args) => {
@@ -56,7 +57,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             Assert.Equal("GetChannels", m.Name);
             Interlocked.Increment(ref _calls);
             var response = loadXtream != null
-                ? loadXtream((CancellationToken)args![1]!)
+                ? loadXtream((bool)args![0]!, (CancellationToken)args[1]!)
                 : _tunerReady ? Task.FromResult(Stations("New")) : _pending.Task;
             _started.TrySetResult();
             return response;
@@ -327,6 +328,41 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Equal("Sports", Assert.Single(result.Groups[other.Id.ToString("N")]));
     }
 
+    [Theory]
+    [InlineData(" News ", false)]
+    [InlineData("Sports", true)]
+    public async Task RepeatedM3uSourcesOnlyPublishAgreedGroups(string secondGroup, bool partial)
+    {
+        using var service = Service(_ => [_m3u], configuredTuners: [
+            new() { Id = "first", Type = "m3u", Url = "https://example.test/channels.m3u" },
+            new() { Id = "second", Type = "m3u", Url = "https://example.test/channels.m3u" },
+        ]);
+        WriteHostCache("second", _m3u, secondGroup, _start.AddMinutes(1));
+
+        var result = await service.GetAsync(_viewer, default);
+
+        Assert.Equal(partial, result.Partial);
+        if (partial) Assert.Empty(result.Groups);
+        else Assert.Equal(["News"], result.Groups[_m3u.Id.ToString("N")]);
+    }
+
+    [Fact]
+    public async Task UnreadableGuideHistoryLeavesTheViewersChannelsAvailableAsPartial()
+    {
+        var historyAvailable = false;
+        using var service = Service(_ => [_m3u], readHistory: () => historyAvailable
+            ? _import : throw new IOException("Could not read task history."));
+
+        var partial = await service.GetAsync(_viewer, default);
+
+        Assert.True(partial.Partial);
+        Assert.Single(partial.Channels);
+        Assert.Empty(partial.Groups);
+        Assert.Equal(_m3u.Id.ToString("N"), Assert.Single(partial.UnresolvedChannelIds!));
+        historyAvailable = true;
+        Assert.False((await service.GetAsync(_viewer, default)).Partial);
+    }
+
     [Fact]
     public async Task ViewerCanReuseGroupsFromSeparateReadsOfTheSameImport()
     {
@@ -404,7 +440,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     {
         var warmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         List<ChannelInfo>? cached = null;
-        using var service = Service(_ => [_native], loadXtream: async token =>
+        using var service = Service(_ => [_native], loadXtream: async (_, token) =>
         {
             if (cached != null) return cached;
             cached = await _pending.Task.WaitAsync(token);
@@ -422,5 +458,28 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         var recovered = await service.GetAsync(_viewer, default).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.False(recovered.Partial);
         Assert.Equal("News", Assert.Single(recovered.Groups[_native.Id.ToString("N")]));
+    }
+
+    [Fact]
+    public async Task AProviderCacheWarmedByAnEarlierImportIsRefreshed()
+    {
+        List<ChannelInfo>? cache = null;
+        var inheritedCache = true;
+        using var service = Service(_ => [_native], loadXtream: async (enableCache, token) =>
+        {
+            if (_calls == 1) return cache = await _pending.Task.WaitAsync(token);
+            inheritedCache = enableCache;
+            return enableCache && cache != null ? cache : Stations("Sports");
+        });
+
+        var first = await service.GetAsync(_viewer, default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(first.Partial);
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        _pending.SetResult(Stations("News"));
+
+        var afterImport = await service.GetAsync(_viewer, default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(inheritedCache);
+        Assert.False(afterImport.Partial);
+        Assert.Equal("Sports", Assert.Single(afterImport.Groups[_native.Id.ToString("N")]));
     }
 }

@@ -11147,23 +11147,6 @@
                 });
             }
 
-            function endGuideGroupsVisit() {
-                defaultsState.guideGroups = { names: [], message: '' };
-            }
-
-            document.addEventListener('viewhide', function(e) {
-                if (e.target.id === 'MoonfinConfigPage') endGuideGroupsVisit();
-            });
-            window.addEventListener('pagehide', function(e) {
-                if (typeof e.persisted === 'boolean') endGuideGroupsVisit();
-            });
-            window.addEventListener('pageshow', function(e) {
-                if (!e.persisted) return;
-                var page = document.getElementById('MoonfinConfigPage');
-                if (page && page.getClientRects().length) {
-                    page.dispatchEvent(new CustomEvent('pageshow', { bubbles: true }));
-                }
-            });
             document.addEventListener('pageshow', function(e) {
                 if (e.target.id !== 'MoonfinConfigPage') return;
 

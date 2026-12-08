@@ -113,6 +113,23 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.False(response.TryGetProperty("programmeCategories", out _));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissingGroupsForFilteredChannelsDoNotMakeTheViewerLineupPartial(bool returnResolvedChannel)
+    {
+        var missing = Channel("m3u_missing");
+        using var service = Service(_ => [_m3u, missing],
+            includeInDtos: item => returnResolvedChannel && item.Id == _m3u.Id);
+
+        var result = await service.GetAsync(_viewer, default);
+
+        Assert.False(result.Partial);
+        Assert.Empty(result.UnresolvedChannelIds!);
+        Assert.Equal(returnResolvedChannel, result.Supported);
+        Assert.Equal(returnResolvedChannel ? 1 : 0, result.Channels.Length);
+    }
+
     [Fact]
     public async Task LargeM3uLineupReturnsAllGroups()
     {

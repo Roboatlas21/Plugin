@@ -62,7 +62,6 @@ public sealed class LiveTvChannelGroupsService(
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
             {
-                result.Partial = true;
                 (result.UnresolvedChannelIds ??= []).AddRange(xtream.Select(c => c.ClientId));
             }
         }
@@ -79,7 +78,7 @@ public sealed class LiveTvChannelGroupsService(
             visible = liveTv.GetInternalChannels(query, options, token).Items;
             var refreshed = new ChannelGroupResult
             {
-                Partial = true,
+                PartialRequest = true,
                 UnresolvedChannelIds = ChannelsWithGroupSupport(visible).Select(c => c.ClientId).ToList(),
             };
             refreshed.SetChannels(GetVisibleChannelDtos(visible, options, viewer));
@@ -88,7 +87,7 @@ public sealed class LiveTvChannelGroupsService(
                 continue;
             if (_guideImport.State() == before) return refreshed;
         }
-        return new ChannelGroupResult { Partial = true };
+        return new ChannelGroupResult { PartialRequest = true };
     }
 
     // Jellyfin lists its built-in tuners under the service name "Emby".

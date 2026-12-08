@@ -10,8 +10,12 @@ namespace Moonfin.LiveTv
 {
     internal sealed class ChannelGroupResult
     {
+        private List<string>? _ambiguousChannelIds;
+        internal bool PartialRequest { get; init; }
+
         [JsonPropertyName("supported")] public bool Supported { get; private set; }
-        [JsonPropertyName("partial")] public bool Partial { get; set; }
+        [JsonPropertyName("partial")] public bool Partial => PartialRequest ||
+            UnresolvedChannelIds is { Count: > 0 } || _ambiguousChannelIds is { Count: > 0 };
         [JsonIgnore]
         public Dictionary<string, string[]> Groups { get; } = new Dictionary<string, string[]>(StringComparer.Ordinal);
         [JsonPropertyName("channels")] public object[] Channels { get; private set; } = Array.Empty<object>();
@@ -33,10 +37,11 @@ namespace Moonfin.LiveTv
             Supported = visibleChannels.Any(channel => channel.groups.Length != 0);
 
             // Jellyfin applies the viewer's visibility rules when producing the channel DTOs.
-            if (UnresolvedChannelIds is { Count: > 0 } unresolved)
+            if (UnresolvedChannelIds is { Count: > 0 } || _ambiguousChannelIds is { Count: > 0 })
             {
                 var visibleIds = visibleChannels.Select(channel => channel.Id).ToHashSet(StringComparer.Ordinal);
-                unresolved.RemoveAll(id => !visibleIds.Contains(id));
+                UnresolvedChannelIds?.RemoveAll(id => !visibleIds.Contains(id));
+                _ambiguousChannelIds?.RemoveAll(id => !visibleIds.Contains(id));
             }
         }
 
@@ -44,6 +49,13 @@ namespace Moonfin.LiveTv
         // The other channels were checked, even if they have no group.
         [JsonPropertyName("unresolvedChannelIds"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<string>? UnresolvedChannelIds { get; set; }
+
+        internal void MarkChannelPartial(string id, bool mayReusePreviousGroups)
+        {
+            UnresolvedChannelIds ??= new List<string>();
+            if (mayReusePreviousGroups) UnresolvedChannelIds.Add(id);
+            else (_ambiguousChannelIds ??= new List<string>()).Add(id);
+        }
     }
 
     internal sealed class ChannelGroupSnapshot
@@ -190,19 +202,13 @@ namespace Moonfin.LiveTv
                     !_channels.TryGetValue(externalId, out var source) || source.ExternalId != externalId)
                 {
                     // The tuner may return no channels after losing its cache.
-                    result.Partial = true;
-                    result.UnresolvedChannelIds ??= new List<string>();
                     // A duplicate channel ID has no safe group. Only a missing tuner result
                     // can reuse the viewer's previous group.
-                    if (!ambiguous)
-                        result.UnresolvedChannelIds.Add(channel.ClientId);
+                    result.MarkChannelPartial(channel.ClientId, mayReusePreviousGroups: !ambiguous);
                     continue;
                 }
                 if (_incompleteGroups.Contains(externalId))
-                {
-                    result.Partial = true;
-                    (result.UnresolvedChannelIds ??= new List<string>()).Add(channel.ClientId);
-                }
+                    result.MarkChannelPartial(channel.ClientId, mayReusePreviousGroups: true);
                 if (source.Groups.Count > 0)
                     result.Groups[channel.ClientId] = source.Groups.OrderBy(x => x, StringComparer.Ordinal).ToArray();
             }

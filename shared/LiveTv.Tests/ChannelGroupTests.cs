@@ -15,11 +15,31 @@ public class ChannelGroupTests
         var resolved = new BaseItemDto { Id = Guid.NewGuid() };
         var hiddenId = Guid.NewGuid().ToString("N");
         var visibleId = visible.Id.ToString("N");
-        var result = new ChannelGroupResult { Partial = true, UnresolvedChannelIds = [hiddenId, visibleId] };
+        var result = new ChannelGroupResult { PartialRequest = true, UnresolvedChannelIds = [hiddenId, visibleId] };
 
         result.SetChannels(hasVisibleChannels ? [visible, resolved] : []);
 
         Assert.Equal(hasVisibleChannels ? [visibleId] : Array.Empty<string>(), result.UnresolvedChannelIds);
+        Assert.True(result.Partial);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyVisibleChannelConflictsKeepTheViewerLineupPartial(bool conflictIsVisible)
+    {
+        var channel = new BaseItemDto { Id = Guid.NewGuid() };
+        var snapshot = new ChannelGroupSnapshot(["station"]);
+        snapshot.Add(0, "A", "station", ["News"]);
+        snapshot.Add(0, "B", "station", ["Sports"]);
+        var result = new ChannelGroupResult();
+        snapshot.AddVisibleChannelsTo(result, [(channel.Id.ToString("N"), "station")]);
+
+        result.SetChannels(conflictIsVisible ? [channel] : []);
+
+        Assert.Equal(conflictIsVisible, result.Partial);
+        Assert.Empty(result.Groups);
+        Assert.Empty(result.UnresolvedChannelIds!);
     }
 
     [Theory]

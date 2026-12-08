@@ -3004,7 +3004,9 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
     function discoverDefaultGuideGroups(view, visit) {
         ApiClient.ajax({
             type: 'GET',
-            url: ApiClient.getUrl('LiveTv/Channels', {Fields: 'ImageTags,UserData,Tags', EnableTotalRecordCount: false}),
+            url: ApiClient.getUrl('LiveTv/Channels', {
+                Fields: 'Tags', EnableImages: false, EnableUserData: false, EnableTotalRecordCount: false
+            }),
             dataType: 'json'
         }).then(function(result) {
             if (visit !== guideGroupsVisit) return;

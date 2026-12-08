@@ -98,11 +98,15 @@ test('Jellyfin retries incomplete discovery and ignores a late reply after reope
 
 test('Emby preserves saved groups during discovery and ignores replies from earlier visits', async () => {
     let reply;
+    const requests = [];
     const pendingConfig = deferred();
     const context = vm.createContext({
         guideGroupsVisit: 0, availableDefaultGuideGroups: ['Previous'], defaultGuideGroupsMessage: 'Old message', defaultGuideCategories: [],
         defaultsState: { active: 'global', profiles: { global: { liveTvSavedFilters: ['group:News'] } } },
-        ApiClient: { getUrl: path => path, ajax: () => reply, getPluginConfiguration: () => pendingConfig.promise }, esc: s => s,
+        ApiClient: {
+            getUrl(path, args) { requests.push({ path, ...args }); return path; },
+            ajax: () => reply, getPluginConfiguration: () => pendingConfig.promise,
+        }, esc: s => s,
         PluginUniqueId: '', loading: { show() {} }, reportConfigError() {},
     });
     vm.runInContext(['loadConfig', 'renderDefaultGuideGroups', 'discoverDefaultGuideGroups']
@@ -122,7 +126,7 @@ test('Emby preserves saved groups during discovery and ignores replies from earl
     await nextTurn();
     assert.equal(checked(failed.innerHTML, 'group:News'), true);
     assert.match(failed.innerHTML, /Reload to retry/);
-    const root = visit(Promise.resolve({ Items: [{ Tags: ['Sports'] }] }));
+    const root = visit(Promise.resolve({ Items: [{ TagItems: [{ Name: 'Sports' }] }] }));
     await nextTurn();
     const latest = root.innerHTML;
     old.resolve({ Items: [{ Tags: ['Old'] }] });
@@ -133,6 +137,9 @@ test('Emby preserves saved groups during discovery and ignores replies from earl
     assert.equal(checked(latest, 'group:Sports'), false);
     assert.equal(checked(latest, 'group:News'), true);
     assert.doesNotMatch(latest, /retry|group:Old/i);
+    assert.deepEqual(requests.at(-1), {
+        path: 'LiveTv/Channels', Fields: 'Tags', EnableImages: false, EnableUserData: false, EnableTotalRecordCount: false,
+    });
 });
 
 function checked(html, key) {

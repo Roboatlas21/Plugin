@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [master]
+    branches: [ci/vibrantcloud-clean-af99be4]
   pull_request:
     branches: [master]
 
@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: af99be4490f01f728e3b5b0b04339fc171fa7e83
 
       - name: Verify Go admin page mirrors Jellyfin
         run: |

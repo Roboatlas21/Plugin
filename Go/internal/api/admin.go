@@ -16,8 +16,8 @@ import (
 	"github.com/Moonfin-Client/Plugin/Go/web"
 )
 
-// The admin page uses the shared dashboard HTML with web/host.js supplying
-// the surrounding Jellyfin dashboard APIs.
+// The admin page is the Jellyfin plugin's configPage.html, served as is with
+// web/host.js standing in for the Jellyfin dashboard around it.
 
 const keyConfig = "config"
 
@@ -37,7 +37,11 @@ func (s *Server) adminRoutes() {
 }
 
 var adminPageBody = sync.OnceValue(func() string {
-	page := web.AdminPage
+	raw, err := web.Files.ReadFile("configPage.html")
+	if err != nil {
+		panic(err)
+	}
+	page := string(raw)
 	start, end := strings.Index(page, "<body>"), strings.LastIndex(page, "</body>")
 	if start < 0 || end < start {
 		panic("configPage.html has no body")
@@ -88,7 +92,7 @@ func serveEmbedded(w http.ResponseWriter, r *http.Request, name, cacheControl st
 
 func (s *Server) handleAdminAsset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
-	if strings.Contains(name, "..") {
+	if name == "configPage.html" || strings.Contains(name, "..") {
 		http.NotFound(w, r)
 		return
 	}

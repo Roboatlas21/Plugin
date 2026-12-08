@@ -34,13 +34,13 @@ public class ChannelGroupTests
         const string station = "same";
         var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var conflict = new ChannelGroupSnapshot([station]);
-        conflict.Add("A", station, ["Sports"]);
-        conflict.Add("B", station, ["News"]);
+        conflict.Add(0, "A", station, ["Sports"]);
+        conflict.Add(0, "B", station, ["News"]);
         var overflow = conflict.UpdateConflicts(known, limit: historyLimit);
         Assert.Equal(historyLimit == 0, overflow);
 
         var truncated = new ChannelGroupSnapshot([station]);
-        truncated.Add("A", station, Enumerable.Range(0, 257).Select(i => $"Group {i}"));
+        truncated.Add(0, "A", station, Enumerable.Range(0, 257).Select(i => $"Group {i}"));
         truncated.UpdateConflicts(known, overflow, limit: historyLimit);
         var partial = View(truncated, ("visible", station));
         Assert.True(partial.Partial);
@@ -48,7 +48,7 @@ public class ChannelGroupTests
         Assert.Equal(historyLimit, known.Count);
 
         var complete = new ChannelGroupSnapshot([station]);
-        complete.Add("A", station, ["News"]);
+        complete.Add(0, "A", station, ["News"]);
         complete.UpdateConflicts(known, overflow, limit: historyLimit);
         var recovered = View(complete, ("visible", station));
         Assert.False(recovered.Partial);
@@ -70,7 +70,7 @@ public class ChannelGroupTests
             reads++;
             entered.TrySetResult();
             await release.Task.WaitAsync(token);
-            foreach (var id in verified) snapshot.Add("local", id, null);
+            foreach (var id in verified) snapshot.Add(0, "local", id, null);
             snapshot.MissingTuner = true;
         }
 

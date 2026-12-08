@@ -739,10 +739,8 @@ func TestAdminPageServesTheJellyfinPage(t *testing.T) {
 			t.Errorf("%s = %d %q", asset, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
 	}
-	for _, asset := range []string{"/admin-assets/configPage.html", "/admin-assets/Pages/configPage.html"} {
-		if resp := serve(context.Background(), s, adminMain, "GET", asset, "", nil); resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: got %d, want %d", asset, resp.StatusCode, http.StatusNotFound)
-		}
+	if resp := serve(context.Background(), s, adminMain, "GET", "/admin-assets/configPage.html", "", nil); resp.StatusCode != 404 {
+		t.Error("the raw page must not be served as an asset")
 	}
 }
 

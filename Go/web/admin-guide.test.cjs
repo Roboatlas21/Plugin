@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 
-const page = fs.readFileSync(__dirname + '/Pages/configPage.html', 'utf8');
+const page = fs.readFileSync(__dirname + '/configPage.html', 'utf8');
 const embyPage = fs.readFileSync(__dirname + '/../../Emby/Emby.Plugins.Moonfin/Pages/moonfin.js', 'utf8');
 const hostSource = fs.readFileSync(__dirname + '/host.js', 'utf8');
 

@@ -313,6 +313,43 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task APartialLineupRetainsVerifiedGroupsAndRetriesUnresolvedStations()
+    {
+        var other = Channel("m3u_other");
+        using var service = Service(_ => [_m3u, other], configuredTuners:
+        [
+            new() { Id = "first", Type = "m3u", Url = "https://news.example/channels.m3u" },
+            new() { Id = "second", Type = "m3u", Url = "https://other.example/channels.m3u" },
+        ]);
+        var newsId = _m3u.Id.ToString("N");
+        var otherId = other.Id.ToString("N");
+
+        var first = await service.GetAsync(_viewer, default);
+        Assert.True(first.Partial);
+        Assert.Equal("News", Assert.Single(first.Groups[newsId]));
+        Assert.Equal(otherId, Assert.Single(first.UnresolvedChannelIds!));
+
+        WriteCache("Sports", 6);
+        var stillPartial = await service.GetAsync(_viewer, default);
+        Assert.True(stillPartial.Partial);
+        Assert.Equal("News", Assert.Single(stillPartial.Groups[newsId]));
+        Assert.Equal(otherId, Assert.Single(stillPartial.UnresolvedChannelIds!));
+
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(1));
+        var recovered = await service.GetAsync(_viewer, default);
+        Assert.False(recovered.Partial);
+        Assert.Equal("News", Assert.Single(recovered.Groups[newsId]));
+        Assert.Equal("Movies", Assert.Single(recovered.Groups[otherId]));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        var afterImport = await service.GetAsync(_viewer, default);
+        Assert.True(afterImport.Partial);
+        Assert.Equal("Sports", Assert.Single(afterImport.Groups[newsId]));
+        Assert.Equal(otherId, Assert.Single(afterImport.UnresolvedChannelIds!));
+    }
+
+    [Fact]
     public async Task MissingCacheForTheSamePlaylistLeavesItsGroupsUnresolved()
     {
         var other = Channel("m3u_other");

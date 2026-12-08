@@ -103,8 +103,22 @@ namespace Moonfin.LiveTv
         public bool IncludesVisibleId(string? id) =>
             !string.IsNullOrEmpty(id) && _visibleIds.Contains(id) && !_reused.Contains(id);
 
-        public bool HasVerifiedGroups => _incompleteGroups.Count == 0 &&
-            _visibleIds.All(id => !_ambiguous.ContainsKey(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id);
+        public bool HasVerifiedGroups => _visibleIds.All(IsVerified);
+
+        private bool IsVerified(string id) => !_ambiguous.ContainsKey(id) && !_incompleteGroups.Contains(id) &&
+            _channels.TryGetValue(id, out var source) && source.ExternalId == id;
+
+        public ChannelGroupSnapshot? NewlyVerifiedGroups()
+        {
+            if (_reused.Count == 0 && HasVerifiedGroups) return this;
+
+            // Keep only new verified stations so a partial read can retry the remaining IDs.
+            var verified = new ChannelGroupSnapshot(_visibleIds.Where(id => !_reused.Contains(id) && IsVerified(id)));
+            if (verified.ChannelCount == 0) return null;
+            foreach (var id in verified._visibleIds)
+                verified._channels.Add(id, _channels[id]);
+            return verified;
+        }
 
         public void ReuseVerifiedGroups(IEnumerable<ChannelGroupSnapshot> snapshots, Dictionary<string, Guid?> conflicts)
         {
@@ -235,16 +249,17 @@ namespace Moonfin.LiveTv
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
                 _conflictHistoryOverflow = current.UpdateConflicts(_conflicts, _conflictHistoryOverflow);
                 // Retain several known lineups without increasing the shared channel budget.
-                var currentVerified = reuseVerifiedImport && import is { CompletedAt: > 0 } && current.CanShare && current.HasVerifiedGroups;
-                if (currentVerified)
+                var verifiedGroups = reuseVerifiedImport && import is { CompletedAt: > 0 } && current.CanShare
+                    ? current.NewlyVerifiedGroups() : null;
+                if (verifiedGroups != null)
                 {
-                    while (_verifiedReads.Count >= 8 || _verifiedChannelCount + current.ChannelCount > ChannelGroupSnapshot.MaxSharedChannels)
+                    while (_verifiedReads.Count >= 8 || _verifiedChannelCount + verifiedGroups.ChannelCount > ChannelGroupSnapshot.MaxSharedChannels)
                         _verifiedChannelCount -= _verifiedReads.Dequeue().ChannelCount;
-                    _verifiedReads.Enqueue(current);
-                    _verifiedChannelCount += current.ChannelCount;
+                    _verifiedReads.Enqueue(verifiedGroups);
+                    _verifiedChannelCount += verifiedGroups.ChannelCount;
                 }
                 _lastImport = import;
-                var share = currentVerified || _verifiedChannelCount + current.ChannelCount <= ChannelGroupSnapshot.MaxSharedChannels;
+                var share = ReferenceEquals(current, verifiedGroups) || _verifiedChannelCount + current.ChannelCount <= ChannelGroupSnapshot.MaxSharedChannels;
                 Volatile.Write(ref _lastRead, share ? current : null);
                 return current;
             }

@@ -468,6 +468,31 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task VerifiedGroupsSurviveNineDistinctViewersWithinTheStationBudget()
+    {
+        var viewers = new[] { _viewer }.Concat(Enumerable.Range(0, 8).Select(_ => Guid.NewGuid())).ToArray();
+        var channels = new[] { _m3u }.Concat(Enumerable.Range(0, 8).Select(i => Channel($"m3u_local{i}"))).ToArray();
+        using var service = Service(viewer => [channels[Array.IndexOf(viewers, viewer)]], configuredTuners:
+        [
+            new() { Id = "first", Type = "m3u", Url = "https://news.example/channels.m3u" },
+            new() { Id = "second", Type = "m3u", Url = "https://other.example/channels.m3u" },
+        ]);
+        for (var i = 0; i < viewers.Length; i++)
+        {
+            if (i > 0) WriteHostCache("second", channels[i], "Local", _start.AddMinutes(1));
+            var result = await service.GetAsync(viewers[i], default);
+            Assert.False(result.Partial);
+            Assert.Equal(channels[i].Id.ToString("N"), Assert.Single(result.Groups).Key);
+        }
+
+        WriteCache("Sports", 6);
+        var firstViewer = await service.GetAsync(_viewer, default);
+        Assert.False(firstViewer.Partial);
+        Assert.Equal("News", Assert.Single(firstViewer.Groups[_m3u.Id.ToString("N")]));
+        Assert.Single(firstViewer.Channels);
+    }
+
+    [Fact]
     public async Task IdleWorkerRequiresANewResultEvenWithoutACompletionEvent()
     {
         BaseItem[] visible = [_native];

@@ -167,6 +167,32 @@ test('discovery keeps keyboard focus on the same guide shortcut', async () => {
     }
 });
 
+for (const host of ['Jellyfin/Go', 'Emby']) {
+    test(host + ' keeps focus on a shortcut while showing its saved checked state', () => {
+        const emby = host === 'Emby';
+        const key = 'category:movies';
+        const document = {};
+        const before = { checked: true, ownerDocument: document, getAttribute: () => key };
+        const after = { getAttribute: () => key, focus() { document.activeElement = this; } };
+        const root = {
+            querySelectorAll() { return this.innerHTML == null ? [before] : [after]; },
+        };
+        document.activeElement = before;
+        document.querySelector = () => root;
+        const context = vm.createContext({
+            document, defaultGuideCategories: [['movies', 'Movies']], guideKeyEncoder: null,
+            defaultsState: { active: 'global', guideGroups: { names: [] } },
+            availableDefaultGuideGroups: [], defaultGuideGroupsMessage: '', esc: value => value,
+        });
+        vm.runInContext(pageFunction(emby ? embyPage : page, 'renderDefaultGuideGroups'), context);
+        if (emby) context.renderDefaultGuideGroups(document, { liveTvSavedFilters: [] });
+        else context.renderDefaultGuideGroups({ liveTvSavedFilters: [] });
+
+        assert.equal(checked(root.innerHTML, key), false);
+        assert.equal(document.activeElement, after);
+    });
+}
+
 test('Plex guide picker uses provider groups and keeps edits; failure and Silo remain safe', async () => {
     const atLimit = 'group:' + 'é'.repeat(509);
     const tooLong = atLimit + 'x';

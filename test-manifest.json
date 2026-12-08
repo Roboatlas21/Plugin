@@ -9,6 +9,15 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.10",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.10/Moonfin.Server-3.1.1.10.zip",
+        "checksum": "83866E82FD23A5E4E2E6525C7B4C6077",
+        "changelog": "Retain completed M3U channel group reads after the viewer timeout while rejecting superseded guide imports.",
+        "timestamp": "2026-12-08T22:09:44Z",
+        "dependencies": []
+      },
+      {
         "version": "3.1.1.9",
         "targetAbi": "10.10.0.0",
         "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.9/Moonfin.Server-3.1.1.9.zip",

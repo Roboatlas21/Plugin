@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [master]
+    branches: [ci/vibrantcloud-clean-13a440c]
   pull_request:
     branches: [master]
 
@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: 13a440c6b523f5c3ab72e49eb9361628a5f5eb50
 
       - name: Verify Go admin page mirrors Jellyfin
         run: |
@@ -211,6 +213,18 @@ jobs:
         with:
           name: ${{ steps.emby_build.outputs.zip_name }}
           path: Emby/${{ steps.emby_build.outputs.zip_name }}
+
+      - name: Build Jellyfin 3.1.1.9 test package
+        run: |
+          SKIP_MANIFEST_UPDATE=1 bash Jellyfin/build.sh 3.1.1.9 10.10.0
+          unzip -t Jellyfin/Moonfin.Server-3.1.1.9.zip
+
+      - name: Upload the Jellyfin test package
+        uses: actions/upload-artifact@v6
+        with:
+          name: Moonfin.Server-3.1.1.9-test
+          path: Jellyfin/Moonfin.Server-3.1.1.9.zip
+          if-no-files-found: error
 
       - name: Build summary (master)
         if: github.event_name == 'push' && steps.backend_build.outcome == 'success' && steps.emby_build.outcome == 'success'

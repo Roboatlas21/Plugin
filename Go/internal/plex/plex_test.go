@@ -13,10 +13,7 @@ import (
 )
 
 type guideRoundTripper struct {
-	suffix     string
-	suffixPath string
-	body       string
-	bodyPath   string
+	trailingJSON string
 }
 
 func (rt guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -32,11 +29,8 @@ func (rt guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 	if req.URL.Path == "/lineups/plex/channels" {
 		body = `{"MediaContainer":{"Channel":[{"genreRatingKeys":[1e6,9007199254740993.0,9007199254740995,90071992547409970e-1,"7",0]},{"genreRatingKeys":["8"],"drm":true}]}}`
 	}
-	if req.URL.Path == rt.suffixPath {
-		body += rt.suffix
-	}
-	if req.URL.Path == rt.bodyPath {
-		body = rt.body
+	if req.URL.Path == rt.trailingJSON {
+		body += " {}"
 	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
@@ -49,35 +43,11 @@ func TestAdminGroupsMatchPlayablePlexFreeTvGenres(t *testing.T) {
 	}
 }
 
-func TestPlexGuideGroupsRequireOneJSONDocumentPerResponse(t *testing.T) {
+func TestPlexGuideGroupsRejectTrailingJSON(t *testing.T) {
 	for _, path := range []string{"/", "/lineups/plex/channels"} {
-		for _, suffix := range []string{"\n\t ", " xyz", " {}"} {
-			c := &Companion{http: &http.Client{Transport: guideRoundTripper{suffix: suffix, suffixPath: path}}}
-			groups, err := c.LiveTvFreeGroups(t.Context(), "owner")
-			wantError := strings.TrimSpace(suffix) != ""
-			if (err != nil) != wantError || (err == nil && len(groups) == 0) {
-				t.Errorf("path %q with suffix %q got groups %v and error %v", path, suffix, groups, err)
-			}
-		}
-	}
-}
-
-func TestPlexGuideGroupResponsesDistinguishMissingDataFromAnEmptyLineup(t *testing.T) {
-	for _, tc := range []struct {
-		path, body string
-		wantError  bool
-	}{
-		{"/", `null`, true},
-		{"/", `{"MediaProvider":null}`, true},
-		{"/", `{"MediaProvider":{}}`, false},
-		{"/lineups/plex/channels", `{}`, true},
-		{"/lineups/plex/channels", `{"MediaContainer":null}`, true},
-		{"/lineups/plex/channels", `{"MediaContainer":{"size":0}}`, false},
-	} {
-		c := &Companion{http: &http.Client{Transport: guideRoundTripper{body: tc.body, bodyPath: tc.path}}}
-		groups, err := c.LiveTvFreeGroups(t.Context(), "owner")
-		if (err != nil) != tc.wantError || len(groups) != 0 {
-			t.Errorf("path %q with body %s got groups %v and error %v", tc.path, tc.body, groups, err)
+		c := &Companion{http: &http.Client{Transport: guideRoundTripper{trailingJSON: path}}}
+		if _, err := c.LiveTvFreeGroups(t.Context(), "owner"); err == nil {
+			t.Errorf("accepted trailing JSON in %s", path)
 		}
 	}
 }

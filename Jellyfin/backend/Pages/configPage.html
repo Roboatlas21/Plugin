@@ -10833,7 +10833,7 @@
             var actionsState = {
                 users: [],
                 targets: [],
-                apply: { users: 'all', pickedUsers: [], off: {}, settings: 'all', pickedRows: null, mode: 'merge' },
+                apply: { users: 'all', pickedUsers: [], off: {}, settings: 'all', pickedRows: null, mode: 'merge', pending: false },
                 copy: { from: '', source: null, loading: false, to: [], off: {}, settings: 'all', pickedRows: null, mode: 'merge' }
             };
 
@@ -13244,7 +13244,7 @@
                     summaryEl.classList.toggle('is-danger', ok && destructive);
                     summaryEl.classList.toggle('is-muted', !ok);
                     var button = root.querySelector('.moonfinActionGo');
-                    button.disabled = !ok;
+                    button.disabled = !ok || (isApply && state.pending === true);
                     button.classList.toggle('is-danger', destructive);
                     button.textContent = isApply
                         ? (destructive ? 'Reset Users To Defaults' : 'Apply Defaults')
@@ -13306,6 +13306,7 @@
 
                 function runApplyDefaults() {
                     var state = actionsState.apply;
+                    if (state.pending) return;
                     var on = tickedEntries('apply');
                     var reset = state.mode === 'reset' && state.settings === 'all';
                     var keys = pickedKeys('apply');
@@ -13315,6 +13316,7 @@
                         : 'Apply the defaults to ' + who + '?\n\nEach default you push replaces that user\'s own choice for that setting. Everything else they chose stays.';
                     if (!window.confirm(message)) return;
 
+                    state.pending = true;
                     var button = document.querySelector('#ApplyDefaultsBtn');
                     button.disabled = true;
                     document.querySelector('#ApplyDefaultsResult').style.display = 'none';
@@ -13343,6 +13345,7 @@
                             showActionResult('apply', false, error && error.message ? error.message : 'Request failed. Check the server log.');
                         })
                         .finally(function() {
+                            state.pending = false;
                             Dashboard.hideLoadingMsg();
                             renderActionsCard('apply');
                         });

@@ -345,6 +345,49 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
 
         assert.deepEqual(actions, [['apply', 'category:news']]);
     });
+
+    test(host + ' keeps Apply Defaults disabled during a redraw and pending request', async () => {
+        const emby = host === 'Emby';
+        const save = deferred(), apply = deferred();
+        let saves = 0, posts = 0;
+        const button = { disabled: false, classList: { toggle() {} } };
+        const element = { style: {}, classList: { toggle() {} }, closest() { return this; } };
+        const root = { querySelector: selector => selector === '.moonfinActionGo' ? button : element };
+        const document = { querySelector: selector => selector === '#ApplyDefaultsSection' ? root
+            : selector === '#ApplyDefaultsBtn' ? button : element };
+        const entries = [{ name: 'global', label: 'Global', on: true }];
+        const saveSettings = () => { saves++; return save.promise; };
+        const context = vm.createContext({
+            document, window: { confirm: () => true },
+            actionsState: { users: [], apply: { users: 'all', settings: 'all', mode: 'merge' } },
+            profileEntries: () => entries, tickedEntries: () => entries, pickedKeys: () => null,
+            buildSettingRows: () => [], joinWithAnd: words => words.join(' and '),
+            userChipsHtml: () => '', profileChipsHtml: () => '', pickedSummary: () => ({}), plural: (_, word) => word,
+            setSegment() {}, showActionResult() {}, Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {} },
+            loading: { show() {}, hide() {} }, submit: saveSettings, saveConfig: saveSettings,
+            ApiClient: { serverAddress: () => '' }, parseJsonResponse: value => value,
+            getMoonfinAuthHeaders: () => ({}), moonfinAuthHeaders: () => ({}),
+            fetch() { posts++; return apply.promise; },
+        });
+        const source = emby ? embyPage : page;
+        vm.runInContext(['runApplyDefaults', 'renderActionsCard'].map(name => pageFunction(source, name)).join('\n'), context);
+        const start = () => context.runApplyDefaults(document);
+        const redraw = () => emby ? context.renderActionsCard(document, 'apply') : context.renderActionsCard('apply');
+
+        start();
+        redraw();
+        assert.equal(button.disabled, true);
+        start();
+        assert.equal(saves, 1);
+        save.resolve();
+        await nextTurn();
+        redraw();
+        assert.equal(posts, 1);
+        assert.equal(button.disabled, true);
+        apply.resolve({ usersAffected: 1 });
+        await nextTurn();
+        assert.equal(button.disabled, false);
+    });
 }
 
 test('Go settings saves can replace a malformed legacy pin value', async () => {

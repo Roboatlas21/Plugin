@@ -6156,7 +6156,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
     var actionsState = {
         users: [],
         targets: [],
-        apply: { users: 'all', pickedUsers: [], off: {}, settings: 'all', pickedRows: null, mode: 'merge' },
+        apply: { users: 'all', pickedUsers: [], off: {}, settings: 'all', pickedRows: null, mode: 'merge', pending: false },
         copy: { from: '', source: null, loading: false, to: [], off: {}, settings: 'all', pickedRows: null, mode: 'merge' }
     };
 
@@ -6675,7 +6675,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         summaryEl.classList.toggle('is-danger', ok && destructive);
         summaryEl.classList.toggle('is-muted', !ok);
         var button = root.querySelector('.moonfinActionGo');
-        button.disabled = !ok;
+        button.disabled = !ok || (isApply && state.pending === true);
         button.classList.toggle('is-danger', destructive);
         button.textContent = isApply
             ? (destructive ? 'Reset Users To Defaults' : 'Apply Defaults')
@@ -6737,6 +6737,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
 
     function runApplyDefaults(view) {
         var state = actionsState.apply;
+        if (state.pending) return;
         var on = tickedEntries('apply');
         var reset = state.mode === 'reset' && state.settings === 'all';
         var keys = pickedKeys(view, 'apply');
@@ -6746,6 +6747,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             : 'Apply the defaults to ' + who + '?\n\nEach default you push replaces that user\'s own choice for that setting. Everything else they chose stays.';
         if (!window.confirm(message)) return;
 
+        state.pending = true;
         var button = view.querySelector('#ApplyDefaultsBtn');
         button.disabled = true;
         view.querySelector('#ApplyDefaultsResult').style.display = 'none';
@@ -6774,6 +6776,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                 showActionResult(view, 'apply', false, error && error.message ? error.message : 'Request failed. Check the server log.');
             })
             .finally(function() {
+                state.pending = false;
                 loading.hide();
                 renderActionsCard(view, 'apply');
             });

@@ -102,10 +102,24 @@ internal static class GuidePinRules
         }
         var storedTotal = personal.Count + exclusions.Count;
         // A retained legacy admin list can be larger than the limit for a new configuration.
-        var exceedsLimit = action == "initializeIfAbsent"
-            ? personal.Count > MaxStoredKeys || exclusions.Count > Math.Max(MaxStoredKeys, defaults?.Count ?? 0)
-            : storedTotal > MaxStoredKeys && storedTotal > previousTotal;
-        if (exceedsLimit) throw new GuidePinLimitException();
+        if (action == "initializeIfAbsent")
+        {
+            if (personal.Count > MaxStoredKeys || exclusions.Count > Math.Max(MaxStoredKeys, defaults?.Count ?? 0))
+                throw new GuidePinLimitException();
+        }
+        else if (storedTotal > MaxStoredKeys && storedTotal > previousTotal)
+        {
+            // Make room for the edit by removing only exclusions for former defaults.
+            var active = new HashSet<string>(defaults ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            var excess = storedTotal - Math.Max(MaxStoredKeys, previousTotal);
+            exclusions.RemoveAll(pin =>
+            {
+                if (excess == 0 || active.Contains(pin)) return false;
+                excess--;
+                return true;
+            });
+            if (excess > 0) throw new GuidePinLimitException();
+        }
         return (personal, exclusions);
     }
 }

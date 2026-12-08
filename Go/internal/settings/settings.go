@@ -405,7 +405,24 @@ func ApplySavedFilterChange(env M, change SavedFilterChange) error {
 		}
 	default:
 		if storedTotal > maxSavedFilterKeys && storedTotal > previousTotal {
-			return ErrSavedFilterLimit
+			// Make room for the edit by removing only exclusions for former defaults.
+			active := make(map[string]bool, len(change.Defaults))
+			for _, pin := range change.Defaults {
+				if key, ok := pin.(string); ok {
+					active[key] = true
+				}
+			}
+			excess := storedTotal - max(maxSavedFilterKeys, previousTotal)
+			excluded = slices.DeleteFunc(excluded, func(pin any) bool {
+				if excess == 0 || active[pin.(string)] {
+					return false
+				}
+				excess--
+				return true
+			})
+			if excess > 0 {
+				return ErrSavedFilterLimit
+			}
 		}
 	}
 	global, ok := env["global"].(M)

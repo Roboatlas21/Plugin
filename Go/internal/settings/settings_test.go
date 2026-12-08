@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -177,5 +178,30 @@ func TestMalformedGuideExclusionsKeepTheViewersValidChoices(t *testing.T) {
 	MergeAdminSavedFilters(env, []string{"group:Sports"})
 	if got := env["liveTvSavedFilterExclusions"]; !reflect.DeepEqual(got, []any{"group:News"}) {
 		t.Fatalf("stored exclusions = %v", got)
+	}
+}
+
+func TestObsoleteGuideExclusionsMakeRoomForCurrentEdits(t *testing.T) {
+	oldDefaults := make([]any, maxSavedFilterKeys)
+	for i := range oldDefaults {
+		oldDefaults[i] = fmt.Sprintf("group:Old%d", i)
+	}
+	env := M{}
+	if err := ApplySavedFilterChange(env, SavedFilterChange{Action: "initializeIfAbsent", Defaults: oldDefaults}); err != nil {
+		t.Fatal(err)
+	}
+	currentDefaults := []any{"group:New"}
+	if err := ApplySavedFilterChange(env, SavedFilterChange{Action: "remove", Filter: "group:New", Defaults: currentDefaults}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplySavedFilterChange(env, SavedFilterChange{Action: "add", Filter: "group:Personal", Defaults: currentDefaults}); err != nil {
+		t.Fatal(err)
+	}
+	wantHistory := append(append([]any{}, oldDefaults[2:]...), "group:New")
+	if !reflect.DeepEqual(env["liveTvSavedFilterExclusions"], wantHistory) {
+		t.Fatal("expected only the two oldest obsolete exclusions to be removed")
+	}
+	if got := EffectiveSavedFilters(env, currentDefaults); !reflect.DeepEqual(got, []any{"group:Personal"}) {
+		t.Fatalf("current pins = %v", got)
 	}
 }

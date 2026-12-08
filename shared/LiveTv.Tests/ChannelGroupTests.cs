@@ -80,4 +80,33 @@ public class ChannelGroupTests
             else Assert.Equal(["News"], result.Groups["visible"]);
         }
     }
+
+    [Fact]
+    public void TruncatedGroupsCannotResolveAKnownStationConflict()
+    {
+        const string station = "same";
+        var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
+        var conflict = new ChannelGroupSnapshot([station]);
+        conflict.Add(0, "A", station, ["Sports"]);
+        conflict.Add(0, "B", station, ["News"]);
+        conflict.UpdateConflicts(known);
+
+        var truncated = new ChannelGroupSnapshot([station]);
+        truncated.Add(0, "A", station, Enumerable.Range(0, 257).Select(i => $"Group {i}"));
+        truncated.UpdateConflicts(known);
+        var partial = new ChannelGroupResult();
+        truncated.AddVisibleChannelsTo(partial, [("visible", station)]);
+        Assert.True(partial.Partial);
+        Assert.Empty(partial.Groups);
+        Assert.Contains(station, known.Keys);
+
+        var complete = new ChannelGroupSnapshot([station]);
+        complete.Add(0, "A", station, ["News"]);
+        complete.UpdateConflicts(known);
+        var recovered = new ChannelGroupResult();
+        complete.AddVisibleChannelsTo(recovered, [("visible", station)]);
+        Assert.False(recovered.Partial);
+        Assert.Equal(["News"], recovered.Groups["visible"]);
+        Assert.Empty(known);
+    }
 }

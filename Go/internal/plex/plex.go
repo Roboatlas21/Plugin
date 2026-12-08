@@ -130,7 +130,13 @@ func (c *Companion) LiveTvFreeGroups(ctx context.Context, token string) ([]strin
 		}
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
-		return decoder.Decode(target)
+		if err := decoder.Decode(target); err != nil {
+			return err
+		}
+		if _, err := decoder.Token(); err != io.EOF {
+			return errors.New("Plex guide response has trailing data")
+		}
+		return nil
 	}
 	var provider struct {
 		MediaProvider struct {

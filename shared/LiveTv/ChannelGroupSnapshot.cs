@@ -67,8 +67,8 @@ namespace Moonfin.LiveTv
                 foreach (var id in _visibleIds)
                 {
                     if (!known.TryGetValue(id, out var playlist)) continue;
-                    if (!_reused.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id &&
-                        (!MissingTuner || (playlist != null && playlist == source.Playlist && !_incompleteGroups.Contains(id))))
+                    if (!_reused.Contains(id) && IsVerified(id) &&
+                        (!MissingTuner || (playlist != null && playlist == _channels[id].Playlist)))
                         known.Remove(id);
                     else
                         _ambiguous.TryAdd(id, playlist);

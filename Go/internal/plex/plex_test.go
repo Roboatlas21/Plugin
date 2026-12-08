@@ -12,9 +12,12 @@ import (
 	"testing"
 )
 
-type guideRoundTripper struct{}
+type guideRoundTripper struct {
+	suffix     string
+	suffixPath string
+}
 
-func (guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+func (rt guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Header.Get("X-Plex-Token") != "owner" || req.Header.Get("X-Plex-Provider-Version") != "7.2" {
 		return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(""))}, nil
 	}
@@ -26,6 +29,9 @@ func (guideRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Path == "/lineups/plex/channels" {
 		body = `{"MediaContainer":{"Channel":[{"genreRatingKeys":[1e6,9007199254740993.0,9007199254740995,90071992547409970e-1,"7"]},{"genreRatingKeys":["8"],"drm":true}]}}`
 	}
+	if req.URL.Path == rt.suffixPath {
+		body += rt.suffix
+	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
@@ -34,6 +40,19 @@ func TestAdminGroupsMatchPlayablePlexFreeTvGenres(t *testing.T) {
 	groups, err := c.LiveTvFreeGroups(t.Context(), "owner")
 	if err != nil || strings.Join(groups, ",") != "Comedy,Local,Movies,Music,News" {
 		t.Fatalf("playable Plex groups: %v, %v", groups, err)
+	}
+}
+
+func TestPlexGuideGroupsRequireOneJSONDocumentPerResponse(t *testing.T) {
+	for _, path := range []string{"/", "/lineups/plex/channels"} {
+		for _, suffix := range []string{"\n\t ", " xyz", " {}"} {
+			c := &Companion{http: &http.Client{Transport: guideRoundTripper{suffix: suffix, suffixPath: path}}}
+			groups, err := c.LiveTvFreeGroups(t.Context(), "owner")
+			wantError := strings.TrimSpace(suffix) != ""
+			if (err != nil) != wantError || (err == nil && len(groups) == 0) {
+				t.Errorf("path %q with suffix %q got groups %v and error %v", path, suffix, groups, err)
+			}
+		}
 	}
 }
 

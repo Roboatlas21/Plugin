@@ -118,6 +118,19 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     }
 
     [Fact]
+    public void ObsoleteExclusionsMakeRoomForCurrentGuideEdits()
+    {
+        var oldDefaults = Enumerable.Range(0, GuidePinRules.MaxStoredKeys).Select(i => $"group:Old{i}").ToList();
+        var initialized = GuidePinRules.Apply("initializeIfAbsent", null, [], oldDefaults, null, null)!.Value;
+        var current = new List<string> { "group:New" };
+        var hidden = GuidePinRules.Apply("remove", "group:New", null, current, initialized.Personal, initialized.Exclusions)!.Value;
+        var added = GuidePinRules.Apply("add", "group:Personal", null, current, hidden.Personal, hidden.Exclusions)!.Value;
+
+        Assert.Equal(oldDefaults.Skip(2).Append("group:New"), added.Exclusions);
+        Assert.Equal(["group:Personal"], GuidePinRules.EffectivePins(current, added.Exclusions, added.Personal));
+    }
+
+    [Fact]
     public async Task PinSaveReturnsCommittedPinsWhenTheFileCannotBeReadAfterWriting()
     {
 #if MOONFIN_EMBY_TESTS

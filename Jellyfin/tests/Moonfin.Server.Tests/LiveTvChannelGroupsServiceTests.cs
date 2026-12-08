@@ -40,7 +40,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
-        Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null)
+        Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null,
+        Func<CancellationToken, Task<List<ChannelInfo>>>? loadXtream = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -50,11 +51,12 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             "get_ScheduledTask" => task, "get_State" => TaskState.Idle, "get_LastExecutionResult" => _import,
             _ => throw new NotSupportedException(m.Name)
         });
-        var tuner = RecordingHostProxy.Create<ITunerHost>((m, _) => {
+        var tuner = RecordingHostProxy.Create<ITunerHost>((m, args) => {
             if (m.Name == "get_Type") return "xtream-library";
             Assert.Equal("GetChannels", m.Name);
             Interlocked.Increment(ref _calls);
             _started.TrySetResult();
+            if (loadXtream != null) return loadXtream((CancellationToken)args![1]!);
             return _tunerReady ? Task.FromResult(Stations("New")) : _pending.Task;
         });
         return new(
@@ -361,5 +363,30 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Equal(2, _calls);
         Assert.False(recovered.Partial);
         Assert.Equal("New", Assert.Single(recovered.Groups[native]));
+    }
+
+    [Fact]
+    public async Task SlowColdReadCanWarmTheTunerAfterTheViewerDeadline()
+    {
+        var warmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<ChannelInfo>? cached = null;
+        using var service = Service(_ => [_native], loadXtream: async token =>
+        {
+            if (cached != null) return cached;
+            cached = await _pending.Task.WaitAsync(token);
+            warmed.SetResult();
+            return cached;
+        });
+
+        var first = await service.GetAsync(_viewer, default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(first.Partial);
+        Assert.Equal(_native.Id.ToString("N"), Assert.Single(first.UnresolvedChannelIds!));
+        Assert.False(warmed.Task.IsCompleted);
+
+        _pending.SetResult(Stations("News"));
+        await warmed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var recovered = await service.GetAsync(_viewer, default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(recovered.Partial);
+        Assert.Equal("News", Assert.Single(recovered.Groups[_native.Id.ToString("N")]));
     }
 }

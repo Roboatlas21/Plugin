@@ -24,6 +24,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly ChannelGroupReader _xtreamReader = new();
     private readonly GuideImportTracker _guideImport = new(tasks);
     private static readonly TimeSpan XtreamGuideWait = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan XtreamProviderWait = TimeSpan.FromSeconds(30);
 
     internal async Task<ChannelGroupResult> GetAsync(Guid userId, CancellationToken token)
     {
@@ -173,11 +174,14 @@ public sealed class LiveTvChannelGroupsService(
                 result.MissingTuner = true;
                 return;
             }
-            // The caller can stop waiting, but the adapter retains the reader lock until it finishes.
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.ApplicationStopping);
-            request.Token.ThrowIfCancellationRequested();
+            // Let the adapter warm its own cache after the viewer's deadline. The reader still
+            // allows a single outstanding call and discards results for a canceled viewer.
+            token.ThrowIfCancellationRequested();
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
+            request.CancelAfter(XtreamProviderWait);
             var channels = await xtream.GetChannels(true, request.Token);
             token.ThrowIfCancellationRequested();
+            request.Token.ThrowIfCancellationRequested();
             foreach (var channel in channels)
                 result.Add(1, channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
         }

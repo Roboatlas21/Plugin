@@ -1,9 +1,7 @@
-// Stands in for the parts of Jellyfin's dashboard that configPage.html calls,
-// so the page runs on Silo and on the Plex companion. configPage.html stays an
-// exact copy of Jellyfin/backend/Pages/configPage.html. This file finds its
-// sections by title, changes the Home rows builder through its globals, and
-// adds a card after Copy Settings that updates the Actions user lists, so
-// check those after copying in a newer page.
+// Supplies the Jellyfin dashboard APIs that Pages/configPage.html calls so it
+// runs on Silo and the Plex companion. The host code finds sections by title,
+// changes the Home rows builder through its globals, and adds a card after
+// Copy Settings that updates the Actions user lists.
 (function () {
     'use strict';
 

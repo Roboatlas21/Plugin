@@ -21,6 +21,7 @@ public sealed class LiveTvChannelGroupsService(
     IUserManager users, ITaskManager tasks, ILogger<LiveTvChannelGroupsService> logger,
     IHostApplicationLifetime lifetime, IDtoService dtos) : IDisposable
 {
+    // Each tuner type keeps its own snapshots and retained channel groups.
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
     private readonly GuideImportTracker _guideImport = new(tasks);
@@ -152,13 +153,13 @@ public sealed class LiveTvChannelGroupsService(
                 if (caches.Count == 1)
                 {
                     foreach (var channel in channels)
-                        result.Add(0, hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null,
+                        result.Add(hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null,
                             playlist: playlist);
                     continue;
                 }
 
                 foreach (var station in channels.GroupBy(channel => channel.Id, StringComparer.Ordinal))
-                    result.Add(0, hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
+                    result.Add(hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
                         playlist: playlist);
             }
         }
@@ -225,7 +226,7 @@ public sealed class LiveTvChannelGroupsService(
             token.ThrowIfCancellationRequested();
             request.Token.ThrowIfCancellationRequested();
             foreach (var channel in channels)
-                result.Add(1, channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
+                result.Add(channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
         }
         catch (Exception) when (!lifetime.ApplicationStopping.IsCancellationRequested)
         {

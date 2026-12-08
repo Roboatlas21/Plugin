@@ -62,7 +62,7 @@ namespace Moonfin.LiveTv
     {
         internal const int MaxSharedChannels = 100_000;
         private const int MaxGroupsPerChannel = 256;
-        internal readonly record struct Source(int Adapter, string? HostId, string ExternalId, HashSet<string> Groups, Guid? Playlist);
+        internal readonly record struct Source(string? HostId, string ExternalId, HashSet<string> Groups, Guid? Playlist);
 
         private readonly HashSet<string> _visibleIds;
         private readonly Dictionary<string, Source> _channels = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
@@ -155,7 +155,7 @@ namespace Moonfin.LiveTv
             }
         }
 
-        public void Add(int adapter, string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false,
+        public void Add(string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false,
             Guid? playlist = null)
         {
             if (externalId == null || !IncludesVisibleId(externalId)) return;
@@ -166,13 +166,13 @@ namespace Moonfin.LiveTv
             }
             if (!_channels.TryGetValue(externalId, out var source))
             {
-                source = new Source(adapter, hostId, externalId, new HashSet<string>(StringComparer.Ordinal), playlist);
+                source = new Source(hostId, externalId, new HashSet<string>(StringComparer.Ordinal), playlist);
                 _channels.Add(externalId, source);
             }
-            else if (source.Adapter != adapter || source.HostId != hostId || source.ExternalId != externalId)
+            else if (source.HostId != hostId || source.ExternalId != externalId)
             {
                 // Two complete M3U caches for the same playlist may agree on the exact station.
-                var samePlaylist = playlist != null && source.Adapter == adapter && source.ExternalId == externalId && source.Playlist == playlist;
+                var samePlaylist = playlist != null && source.ExternalId == externalId && source.Playlist == playlist;
                 if (!incomplete && !_incompleteGroups.Contains(externalId) && samePlaylist &&
                     source.Groups.SetEquals((labels ?? Array.Empty<string>()).Where(label => !string.IsNullOrWhiteSpace(label)).Select(label => label.Trim())))
                     return;

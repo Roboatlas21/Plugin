@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Data.Events;
@@ -135,19 +136,23 @@ public sealed class LiveTvChannelGroupsService(
                 caches.Add((host.Id, channels.Where(channel => result.IncludesVisibleId(channel?.Id)).ToArray()));
             }
 
-            var agreementScope = caches.Count > 1 ? caches[0].HostId : null;
+            if (caches.Count == 0) continue;
+            // Keep conflict history bounded independently of playlist URL length.
+            Guid? playlist = sources.Key == null ? null
+                : new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(sources.Key)).AsSpan(0, 16));
             foreach (var (hostId, channels) in caches)
             {
-                if (agreementScope == null)
+                if (caches.Count == 1)
                 {
                     foreach (var channel in channels)
-                        result.Add(0, hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null);
+                        result.Add(0, hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null,
+                            playlist: playlist);
                     continue;
                 }
 
                 foreach (var station in channels.GroupBy(channel => channel.Id, StringComparer.Ordinal))
                     result.Add(0, hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
-                        agreementScope: agreementScope);
+                        playlist: playlist);
             }
         }
     }

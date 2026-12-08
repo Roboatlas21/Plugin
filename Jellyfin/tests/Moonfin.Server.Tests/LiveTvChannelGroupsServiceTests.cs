@@ -355,6 +355,42 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         else Assert.Equal(new[] { "News" }.Concat(extra), result.Groups[_m3u.Id.ToString("N")]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AConflictCanRecoverWhenItsOwnPlaylistIsComplete(bool missingSamePlaylist)
+    {
+        var other = Channel("m3u_other");
+        const string playlist = "https://news.example/channels.m3u";
+        const string otherPlaylist = "https://other.example/channels.m3u";
+        using var service = Service(_ => [_m3u, other], configuredTuners:
+        [
+            new() { Id = "first", Type = "m3u", Url = playlist },
+            new() { Id = "second", Type = "m3u", Url = playlist },
+            new() { Id = "third", Type = "m3u", Url = missingSamePlaylist ? playlist : otherPlaylist },
+            new() { Id = "fourth", Type = "m3u", Url = otherPlaylist },
+        ]);
+        WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(1));
+        WriteHostCache("third", missingSamePlaylist ? _m3u : other, "Movies", _start.AddMinutes(1));
+        WriteHostCache("fourth", other, "Movies", _start.AddMinutes(1));
+
+        var id = _m3u.Id.ToString("N");
+        var conflicted = await service.GetAsync(_viewer, default);
+        Assert.True(conflicted.Partial);
+        Assert.DoesNotContain(id, conflicted.Groups.Keys);
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        WriteHostCache("first", _m3u, "News", _start.AddMinutes(6));
+        WriteHostCache("second", _m3u, "News", _start.AddMinutes(6));
+        WriteHostCache("fourth", other, "Movies", _start.AddMinutes(6));
+
+        var recovered = await service.GetAsync(_viewer, default);
+        Assert.True(recovered.Partial);
+        if (missingSamePlaylist) Assert.DoesNotContain(id, recovered.Groups.Keys);
+        else Assert.Equal("News", Assert.Single(recovered.Groups[id]));
+    }
+
     [Fact]
     public async Task UnreadableGuideHistoryLeavesTheViewersChannelsAvailableAsPartial()
     {

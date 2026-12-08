@@ -51,6 +51,17 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Equal([valid], config.DefaultUserSettings.LiveTvSavedFilters);
     }
 
+    [Theory]
+    [InlineData("category:")]
+    [InlineData("genre:News")]
+    public void AdminGuidePinsRejectNewMalformedKeysButAllowRetainedLegacyKeys(string invalid)
+    {
+        var previous = new List<string> { "category:news", invalid };
+        Assert.Throws<ArgumentException>(() => GuidePinRules.ValidateAdminPins(previous, ["category:news"]));
+        GuidePinRules.ValidateAdminPins(previous, previous);
+        GuidePinRules.ValidateAdminPins(["category:news"], previous);
+    }
+
     [Fact]
     public void AdminConfigurationXmlPreservesAbsentEmptyAndPopulatedPinLists()
     {

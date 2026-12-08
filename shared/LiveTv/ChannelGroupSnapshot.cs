@@ -51,35 +51,43 @@ namespace Moonfin.LiveTv
         internal const int MaxSharedChannels = 100_000;
         private const int MaxGroupsPerChannel = 256;
         private readonly HashSet<string> _visibleIds;
-        private readonly Dictionary<string, (int Adapter, string? HostId, string ExternalId, HashSet<string> Groups, string? AgreementScope)> _channels =
-            new Dictionary<string, (int, string?, string, HashSet<string>, string?)>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (int Adapter, string? HostId, string ExternalId, HashSet<string> Groups, Guid? Playlist)> _channels =
+            new Dictionary<string, (int, string?, string, HashSet<string>, Guid?)>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Guid?> _ambiguous = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _reused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool MissingTuner { get; set; }
 
-        // Clear a conflict only when a complete read identifies the viewer's exact channel.
-        public bool UpdateConflicts(HashSet<string> known, bool overflow = false, int limit = MaxSharedChannels)
+        // A conflict confined to one M3U playlist can recover when that playlist has a complete read.
+        public bool UpdateConflicts(Dictionary<string, Guid?> known, bool overflow = false, int limit = MaxSharedChannels)
         {
             if (known.Count != 0)
             {
                 foreach (var id in _visibleIds)
                 {
-                    if (!known.Contains(id)) continue;
-                    if (!MissingTuner && !_reused.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id)
+                    if (!known.TryGetValue(id, out var playlist)) continue;
+                    if (!_reused.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id &&
+                        (!MissingTuner || (playlist != null && playlist == source.Playlist && !_incompleteGroups.Contains(id))))
                         known.Remove(id);
                     else
-                        _ambiguous.Add(id);
+                        _ambiguous.TryAdd(id, playlist);
                 }
             }
-            foreach (var id in _ambiguous)
+            foreach (var (id, playlist) in _ambiguous)
             {
-                if (known.Count < limit) known.Add(id);
-                else if (!known.Contains(id)) overflow = true;
+                if (known.TryGetValue(id, out var previousPlaylist))
+                {
+                    if (playlist != previousPlaylist) known[id] = null;
+                }
+                else if (known.Count < limit) known.Add(id, playlist);
+                else overflow = true;
             }
             // Once history was dropped, a partial source read cannot rule out an old conflict.
             if (overflow && MissingTuner)
-                _ambiguous.UnionWith(_channels.Keys.Where(id => !_reused.Contains(id)));
+            {
+                foreach (var id in _channels.Keys)
+                    if (!_reused.Contains(id)) _ambiguous.TryAdd(id, null);
+            }
             return overflow;
         }
 
@@ -96,13 +104,13 @@ namespace Moonfin.LiveTv
             !string.IsNullOrEmpty(id) && _visibleIds.Contains(id) && !_reused.Contains(id);
 
         public bool HasVerifiedGroups => _incompleteGroups.Count == 0 &&
-            _visibleIds.All(id => !_ambiguous.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id);
+            _visibleIds.All(id => !_ambiguous.ContainsKey(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id);
 
-        public void ReuseVerifiedGroups(IEnumerable<ChannelGroupSnapshot> snapshots, HashSet<string> conflicts)
+        public void ReuseVerifiedGroups(IEnumerable<ChannelGroupSnapshot> snapshots, Dictionary<string, Guid?> conflicts)
         {
             foreach (var id in _visibleIds)
             {
-                if (conflicts.Contains(id)) continue;
+                if (conflicts.ContainsKey(id)) continue;
                 foreach (var snapshot in snapshots)
                 {
                     if (!snapshot._channels.TryGetValue(id, out var source) || source.ExternalId != id) continue;
@@ -114,23 +122,28 @@ namespace Moonfin.LiveTv
         }
 
         public void Add(int adapter, string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false,
-            string? agreementScope = null)
+            Guid? playlist = null)
         {
-            if (externalId == null || !IncludesVisibleId(externalId) || _ambiguous.Contains(externalId)) return;
+            if (externalId == null || !IncludesVisibleId(externalId)) return;
+            if (_ambiguous.TryGetValue(externalId, out var conflictingPlaylist))
+            {
+                if (conflictingPlaylist != playlist) _ambiguous[externalId] = null;
+                return;
+            }
             if (!_channels.TryGetValue(externalId, out var source))
             {
-                source = (adapter, hostId, externalId, new HashSet<string>(StringComparer.Ordinal), agreementScope);
+                source = (adapter, hostId, externalId, new HashSet<string>(StringComparer.Ordinal), playlist);
                 _channels.Add(externalId, source);
             }
             else if (source.Adapter != adapter || source.HostId != hostId || source.ExternalId != externalId)
             {
                 // Two complete M3U caches for the same playlist may agree on the exact station.
-                if (!incomplete && !_incompleteGroups.Contains(externalId) && agreementScope != null &&
-                    source.Adapter == adapter && source.ExternalId == externalId && source.AgreementScope == agreementScope &&
+                var samePlaylist = playlist != null && source.Adapter == adapter && source.ExternalId == externalId && source.Playlist == playlist;
+                if (!incomplete && !_incompleteGroups.Contains(externalId) && samePlaylist &&
                     source.Groups.SetEquals((labels ?? Array.Empty<string>()).Where(label => !string.IsNullOrWhiteSpace(label)).Select(label => label.Trim())))
                     return;
                 _channels.Remove(externalId);
-                _ambiguous.Add(externalId);
+                _ambiguous.Add(externalId, samePlaylist ? playlist : null);
                 return;
             }
 
@@ -153,7 +166,7 @@ namespace Moonfin.LiveTv
         {
             foreach (var channel in channels)
             {
-                if (string.IsNullOrEmpty(channel.ExternalId) || _ambiguous.Contains(channel.ExternalId) ||
+                if (string.IsNullOrEmpty(channel.ExternalId) || _ambiguous.ContainsKey(channel.ExternalId) ||
                     !_channels.TryGetValue(channel.ExternalId, out var source) || source.ExternalId != channel.ExternalId)
                 {
                     // The tuner may return no channels after losing its cache.
@@ -161,7 +174,7 @@ namespace Moonfin.LiveTv
                     result.UnresolvedChannelIds ??= new List<string>();
                     // A duplicate channel ID has no safe group. Only a missing tuner result
                     // can reuse the viewer's previous group.
-                    if (!_ambiguous.Contains(channel.ExternalId))
+                    if (!_ambiguous.ContainsKey(channel.ExternalId))
                         result.UnresolvedChannelIds.Add(channel.ClientId);
                     continue;
                 }
@@ -180,7 +193,7 @@ namespace Moonfin.LiveTv
     internal sealed class ChannelGroupReader
     {
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
-        private readonly HashSet<string> _conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Guid?> _conflicts = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         private bool _conflictHistoryOverflow;
         private readonly Queue<ChannelGroupSnapshot> _verifiedReads = new();
         private ChannelGroupSnapshot? _lastRead;

@@ -214,8 +214,20 @@
             delete payload.moonbaseDraftGuidePinKeys;
             return send('POST', getUrl('Moonfin/Admin/Configuration'), JSON.stringify(payload), 'application/json').then(function () {
                 lastConfig = clone(payload);
-                lastServerGuidePins = (payload.DefaultUserSettings || {}).liveTvSavedFilters || [];
+                var pins = (lastConfig.DefaultUserSettings || {}).liveTvSavedFilters;
+                if (Array.isArray(pins)) {
+                    // The Go write drops invalid legacy keys even when the rest of the save succeeds.
+                    var encoder = new TextEncoder();
+                    pins = pins.filter(function (key) {
+                        return typeof key === 'string' && encoder.encode(key).length <= 1024 &&
+                            ((key.startsWith('group:') && key.length > 6) ||
+                             (key.startsWith('category:') && key.length > 9));
+                    });
+                    lastConfig.DefaultUserSettings.liveTvSavedFilters = pins;
+                }
+                lastServerGuidePins = pins || [];
                 clearDraft();
+                return { liveTvSavedFilters: pins };
             }, async function (error) {
                 Dashboard.hideLoadingMsg();
                 var status = error && error.status;

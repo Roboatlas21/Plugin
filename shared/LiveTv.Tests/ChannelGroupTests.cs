@@ -25,7 +25,7 @@ public class ChannelGroupTests
     [Fact]
     public void ConflictingTunersOnlyRecoverWhenTheExactStationReturns()
     {
-        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var channels = new[] { ("c1", "same"), ("c2", "other"), ("c3", "untagged"), ("c4", "offline") };
         var ids = channels.Select(c => c.Item2).ToArray();
         ChannelGroupResult Read(ChannelGroupSnapshot snapshot) {
@@ -56,7 +56,7 @@ public class ChannelGroupTests
     [Fact]
     public void APartialSourceCannotResolveAnUntrackedConflictAfterHistoryFills()
     {
-        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var changed = new ChannelGroupSnapshot(["first", "second"]);
         foreach (var id in new[] { "first", "second" })
         {
@@ -67,7 +67,7 @@ public class ChannelGroupTests
         Assert.True(exceededBudget);
         Assert.Single(known);
 
-        var channel = ("visible", Assert.Single(new[] { "first", "second" }.Except(known)));
+        var channel = ("visible", Assert.Single(new[] { "first", "second" }.Except(known.Keys)));
         foreach (var missingTuner in new[] { true, false })
         {
             var snapshot = new ChannelGroupSnapshot([channel.Item2]) { MissingTuner = missingTuner };

@@ -178,9 +178,10 @@ test('Plex guide picker uses provider groups and keeps edits; failure and Silo r
     assert.equal(checked(plex.root.innerHTML, 'category:premiere'), true);
     assert.equal(checked(plex.root.innerHTML, 'group:Legacy'), true);
     assert.equal(checked(plex.root.innerHTML, atLimit), true);
-    assert.ok(plex.root.innerHTML.includes('data-guide-filter="' + tooLong + '" disabled'));
+    assert.ok(plex.root.innerHTML.includes('data-guide-filter="' + tooLong + '" checked'));
     assert.equal(checked(plex.root.innerHTML, tooLong), true);
     assert.equal(checked(plex.root.innerHTML, unsavedLong), false);
+    assert.ok(plex.root.innerHTML.includes('data-guide-filter="' + unsavedLong + '" disabled'));
     assert.equal((plex.root.innerHTML.match(/data-guide-filter="group:Sports"/g) || []).length, 1);
     plex.root.inputs = [
         { checked: false, getAttribute: () => 'category:premiere' },
@@ -256,7 +257,7 @@ function settingsPage(emby, defaultsState, api, form, globals = {}, loadDraft = 
         defaultsState, ApiClient: api, document: form, window: {}, DOMException, DEFAULTS_PROFILE_NAMES: ['global'],
         loading: { show() {} }, Dashboard: { processPluginConfigurationUpdateResult() {} }, PluginUniqueId: '', MoonfinConfig: {},
         collectActiveDefaults() {}, getPosterBadgeDefaults() {}, getPosterBadgeRules() {}, wholeNumberIn() {},
-        reportConfigError() {}, renderDefaultGuideGroups() {},
+        reportConfigError() {}, renderDefaultGuideGroups() {}, refreshProfileSwitcher() {}, renderActionsCard() {},
     };
     Object.defineProperties(context, Object.getOwnPropertyDescriptors(globals));
     const save = vm.runInNewContext(code, context);
@@ -269,7 +270,55 @@ async function openMoonbaseSettings(api) {
     const loadDraft = pageSection('defaultsState.guidePinBase = config.', "defaultsState.active = 'global';");
     const save = settingsPage(false, defaultsState, api, { querySelector: () => ({ value: '' }), querySelectorAll: () => [] },
         { config, guideGroups, window: { moonbaseHost: { name: 'Plex' } } }, loadDraft);
-    return { save, profile: defaultsState.profiles.global };
+    return { save, get profile() { return defaultsState.profiles.global; } };
+}
+
+test('Go confirms only the guide shortcuts retained by a successful save', async () => {
+    const atLimit = 'group:' + 'é'.repeat(509);
+    const tooLong = atLimit + 'x';
+    let written, offline = false;
+    const document = { addEventListener() {}, querySelector: () => null, getElementById: () => null };
+    const sessionStorage = { getItem: () => null, removeItem() {} };
+    const tab = browser('Plex', document, async (_, init) => {
+        if (init.method === 'POST') {
+            written = JSON.parse(init.body).DefaultUserSettings.liveTvSavedFilters;
+            return { ok: true, status: 204 };
+        }
+        if (offline) return { ok: false, status: 401 };
+        return { ok: true, json: async () => ({ DefaultUserSettings: { liveTvSavedFilters: [atLimit, tooLong] } }) };
+    }, { sessionStorage });
+    const editor = await openMoonbaseSettings(tab.ApiClient);
+
+    await editor.save();
+
+    assert.deepEqual(written, [atLimit, tooLong]);
+    assert.deepEqual(Array.from(editor.profile.liveTvSavedFilters), [atLimit]);
+    offline = true;
+    const cached = await tab.ApiClient.getPluginConfiguration();
+    assert.deepEqual(Array.from(cached.DefaultUserSettings.liveTvSavedFilters), [atLimit]);
+});
+
+for (const host of ['Jellyfin/Go', 'Emby']) {
+    test(host + ' refreshes Apply Defaults after a save picks up a new shared shortcut', async () => {
+        const emby = host === 'Emby';
+        const state = { active: 'global', profiles: { global: {} }, guideGroups: {} };
+        const form = { querySelector: () => ({ value: '' }), querySelectorAll: () => [] };
+        const actions = [];
+        const api = {
+            async getPluginConfiguration() { return { DefaultUserSettings: { liveTvSavedFilters: ['category:news'] } }; },
+            async updatePluginConfiguration() {},
+        };
+        const save = settingsPage(emby, state, api, form, {
+            guideGroupsVisit: 1,
+            renderActionsCard(...args) {
+                actions.push([args.at(-1), ...state.profiles.global.liveTvSavedFilters]);
+            },
+        });
+
+        await save();
+
+        assert.deepEqual(actions, [['apply', 'category:news']]);
+    });
 }
 
 test('Go settings saves can replace a malformed legacy pin value', async () => {

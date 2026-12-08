@@ -11526,7 +11526,7 @@
                     function checkbox(key, label) {
                         var tooLong = (guideKeyEncoder ? guideKeyEncoder.encode(key).length : key.length) > 1024;
                         var selected = current && current.has(key) ? current.get(key) : saved.includes(key);
-                        var state = (tooLong ? ' disabled' : '') + (selected ? ' checked' : '');
+                        var state = (tooLong && !saved.includes(key) ? ' disabled' : '') + (selected ? ' checked' : '');
                         return '<label style="display:flex;align-items:center;gap:8px;padding:5px 3px;">' +
                             '<input type="checkbox" data-guide-filter="' + esc(key) + '"' + state + '><span>' +
                             esc(label) + (tooLong ? ' (too long to pin)' : '') + '</span></label>';
@@ -12591,6 +12591,9 @@
                             return ApiClient.updatePluginConfiguration(MoonfinConfig.pluginUniqueId, config);
                         }).then(function(result) {
                             if (defaultsState.guideGroups === visit) defaultsState.unconfirmedGuidePins = null;
+                            if (window.moonbaseHost && result && Array.isArray(result.liveTvSavedFilters)) {
+                                saved.liveTvSavedFilters = result.liveTvSavedFilters;
+                            }
                             // Apply each queued edit relative to the form submitted just before it.
                             var previousPins = edit.profile.liveTvSavedFilters;
                             var rebased = saved;
@@ -12604,10 +12607,16 @@
                             });
                             if (defaultsState.guideGroups === visit) {
                                 // Preserve edits made during the save on this visit.
+                                var previousDraft = defaultsState.profiles.global.liveTvSavedFilters;
                                 defaultsState.profiles.global = withGuidePinEdits(
                                     defaultsState.profiles.global, previousPins, rebased);
                                 defaultsState.guidePinBase = saved.liveTvSavedFilters;
                                 if (defaultsState.active === 'global') renderDefaultGuideGroups(defaultsState.profiles.global);
+                                if (document.querySelector('#DefaultsProfileHint') &&
+                                    JSON.stringify(previousDraft) !== JSON.stringify(defaultsState.profiles.global.liveTvSavedFilters)) {
+                                    refreshProfileSwitcher();
+                                    renderActionsCard('apply');
+                                }
                             }
                             Dashboard.processPluginConfigurationUpdateResult(result);
                         });

@@ -30,7 +30,16 @@ internal static class GuidePinRules
     {
         VerifyXmlPins(proposed);
         foreach (var profilePins in devicePins) VerifyXmlPins(profilePins);
-        if (proposed is not { Count: > MaxStoredKeys }) return;
+        if (proposed == null) return;
+        HashSet<string>? retained = null;
+        foreach (var pin in proposed)
+        {
+            if (ValidKey(pin)) continue;
+            retained ??= new HashSet<string>(previous ?? Enumerable.Empty<string>(), StringComparer.Ordinal);
+            if (!retained.Contains(pin))
+                throw new ArgumentException("Use a group or category guide shortcut key of up to 1,024 characters.");
+        }
+        if (proposed.Count <= MaxStoredKeys) return;
         var pins = ValidDistinctPins(proposed);
         if (pins.Count > MaxStoredKeys && !new HashSet<string>(pins, StringComparer.Ordinal).SetEquals(ValidDistinctPins(previous)))
             throw new ArgumentException("Configure at most 1,000 shared guide pins.");

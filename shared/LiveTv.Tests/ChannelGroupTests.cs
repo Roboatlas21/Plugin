@@ -140,4 +140,40 @@ public class ChannelGroupTests
         Assert.False((await Request()).HasVerifiedGroups);
         Assert.Equal(2, reads);
     }
+
+    [Fact]
+    public async Task AWaitingViewerDoesNotReuseGroupsAfterAnotherReadFindsAConflict()
+    {
+        const string station = "m3u_shared";
+        var reader = new ChannelGroupReader();
+        var verified = Enumerable.Range(0, 60_000).Select(i => $"m3u_{i}").ToArray();
+        var visible = verified.Append(station).ToArray();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task ReadInitial(ChannelGroupSnapshot snapshot, CancellationToken token)
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            foreach (var id in verified) snapshot.Add(0, "first", id, null);
+            snapshot.Add(0, "first", station, ["Old"], incomplete: true);
+        }
+        Task ReadConflict(ChannelGroupSnapshot snapshot, CancellationToken token)
+        {
+            snapshot.Add(0, "first", station, ["News"]);
+            snapshot.Add(0, "second", station, ["Sports"]);
+            return Task.CompletedTask;
+        }
+
+        var first = reader.GetAsync(visible, (1, 1), () => true, ReadInitial, default, reuseVerifiedImport: true);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var conflicting = reader.GetAsync([station, "m3u_other"], (1, 1), () => true, ReadConflict, default, reuseVerifiedImport: true);
+        var waiting = reader.GetAsync(visible, (1, 1), () => true, ReadConflict, default, reuseVerifiedImport: true);
+        release.SetResult();
+
+        await Task.WhenAll(first, conflicting, waiting);
+        var result = new ChannelGroupResult();
+        (await waiting).AddVisibleChannelsTo(result, [("visible", station)]);
+        Assert.True(result.Partial);
+        Assert.Empty(result.Groups);
+    }
 }

@@ -203,7 +203,7 @@ namespace Moonfin.LiveTv
     {
         private sealed class WaitingReaders
         {
-            public ((long Generation, long CompletedAt)? Import, ChannelGroupSnapshot Snapshot)? Completed { get; set; }
+            public ((long Generation, long CompletedAt)? Import, long Revision, ChannelGroupSnapshot Snapshot)? Completed { get; set; }
         }
 
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
@@ -216,6 +216,7 @@ namespace Moonfin.LiveTv
         private (long Generation, long CompletedAt)? _lastImport;
         private (long Generation, long CompletedAt)? _verifiedImport;
         private bool _lastReadVerified;
+        private long _sourceReadRevision;
 
         public async Task<ChannelGroupSnapshot> GetAsync(
             IEnumerable<string> visibleIds, (long Generation, long CompletedAt)? import, Func<bool> importCurrent,
@@ -238,7 +239,8 @@ namespace Moonfin.LiveTv
                 if (_lastRead != null && _lastImport == import &&
                     (_lastRead != previous || (cacheImport && _lastReadVerified)) && _lastRead.Covers(visibleIds))
                     return _lastRead;
-                if (waiting.Completed is { } completed && completed.Import == import && completed.Snapshot.Covers(visibleIds))
+                if (waiting.Completed is { } completed && completed.Import == import &&
+                    completed.Revision == _sourceReadRevision && completed.Snapshot.Covers(visibleIds))
                     return completed.Snapshot;
 
                 var current = new ChannelGroupSnapshot(visibleIds);
@@ -251,6 +253,7 @@ namespace Moonfin.LiveTv
                     token.ThrowIfCancellationRequested();
                     if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
                     _conflictHistoryOverflow = current.UpdateConflicts(_conflicts, _conflictHistoryOverflow);
+                    _sourceReadRevision++;
                     if (cacheImport && current.CanShare)
                     {
                         current.RetainVerifiedGroups(_verified, _retainedOrder);
@@ -265,7 +268,7 @@ namespace Moonfin.LiveTv
                 {
                     // Only viewers already waiting can reuse this read. Later callers can retry missing stations.
                     var waitingReaders = Interlocked.Exchange(ref _waitingReaders, new WaitingReaders());
-                    waitingReaders.Completed = (import, current);
+                    waitingReaders.Completed = (import, _sourceReadRevision, current);
                 }
                 return current;
             }

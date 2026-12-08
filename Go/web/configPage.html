@@ -11519,15 +11519,18 @@
                     var current = preserveSelection
                         ? new Map(inputs.map(function(input) { return [input.getAttribute('data-guide-filter'), input.checked]; }))
                         : null;
-                    var saved = Array.isArray(defaults.liveTvSavedFilters)
-                        ? defaults.liveTvSavedFilters.filter(function(key) { return typeof key === 'string'; })
-                        : [];
-                    var names = Array.from(new Set(saved.filter(function(key) { return key.startsWith('group:'); })
+                    var draftPins = new Set(Array.isArray(defaults.liveTvSavedFilters)
+                        ? defaults.liveTvSavedFilters.filter(function(key) { return typeof key === 'string'; }) : []);
+                    var knownPins = new Set(draftPins);
+                    if (Array.isArray(defaultsState.guidePinBase)) {
+                        defaultsState.guidePinBase.forEach(function(key) { if (typeof key === 'string') knownPins.add(key); });
+                    }
+                    var names = Array.from(new Set(Array.from(knownPins).filter(function(key) { return key.startsWith('group:'); })
                         .map(function(key) { return key.slice(6); }).concat(defaultsState.guideGroups.names)));
                     function checkbox(key, label) {
                         var tooLong = (guideKeyEncoder ? guideKeyEncoder.encode(key).length : key.length) > 1024;
-                        var selected = current && current.has(key) ? current.get(key) : saved.includes(key);
-                        var state = (tooLong && !saved.includes(key) ? ' disabled' : '') + (selected ? ' checked' : '');
+                        var selected = current && current.has(key) ? current.get(key) : draftPins.has(key);
+                        var state = (tooLong && !knownPins.has(key) ? ' disabled' : '') + (selected ? ' checked' : '');
                         return '<label style="display:flex;align-items:center;gap:8px;padding:5px 3px;">' +
                             '<input type="checkbox" data-guide-filter="' + esc(key) + '"' + state + '><span>' +
                             esc(label) + (tooLong ? ' (too long to pin)' : '') + '</span></label>';

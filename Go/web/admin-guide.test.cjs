@@ -191,6 +191,31 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
         assert.equal(checked(root.innerHTML, key), false);
         assert.equal(document.activeElement, after);
     });
+
+    test(host + ' keeps a pending removal visible until it is saved', () => {
+        const emby = host === 'Emby';
+        const key = 'group:' + 'N'.repeat(1024);
+        const root = { innerHTML: '', querySelectorAll: () => [] };
+        const document = { querySelector: () => root };
+        const state = { active: 'global', guideGroups: { names: [] }, guidePinBase: [key] };
+        const context = vm.createContext({
+            document, defaultsState: state, defaultGuideCategories: [], guideKeyEncoder: null,
+            availableDefaultGuideGroups: [], defaultGuideGroupsMessage: '', esc: value => value,
+        });
+        vm.runInContext(pageFunction(emby ? embyPage : page, 'renderDefaultGuideGroups'), context);
+        const render = pins => emby ? context.renderDefaultGuideGroups(document, { liveTvSavedFilters: pins })
+            : context.renderDefaultGuideGroups({ liveTvSavedFilters: pins });
+
+        render([]);
+        assert.equal(checked(root.innerHTML, key), false);
+        assert.ok(!root.innerHTML.includes('data-guide-filter="' + key + '" disabled'));
+        render([key]);
+        assert.equal(checked(root.innerHTML, key), true);
+
+        state.guidePinBase = [];
+        render([]);
+        assert.ok(!root.innerHTML.includes(key));
+    });
 }
 
 test('Plex guide picker uses provider groups and keeps edits; failure and Silo remain safe', async () => {

@@ -6,7 +6,7 @@ name: Moonbase Go
 
 on:
   push:
-    branches: [master]
+    branches: [ci/pr384-integration-93d2b2a]
     paths: ['Go/**', 'shared/SmartSearch/**', 'shared/Seasonal/seasonal-holidays.json', '.github/workflows/moonbase-go.yml']
   pull_request:
     branches: [master]
@@ -27,6 +27,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
         with:
+          ref: 93d2b2a114b72ad7b0aac58ebed98138db3ca0d2
           persist-credentials: false
 
       - name: Set up Go

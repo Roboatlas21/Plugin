@@ -6,6 +6,13 @@ namespace Moonfin.Tests;
 
 public class ChannelGroupTests
 {
+    private static ChannelGroupResult View(ChannelGroupSnapshot snapshot, params (string Id, string ExternalId)[] channels)
+    {
+        var result = new ChannelGroupResult();
+        snapshot.AddVisibleChannelsTo(result, channels);
+        return result;
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -32,8 +39,7 @@ public class ChannelGroupTests
         var snapshot = new ChannelGroupSnapshot(["station"]);
         snapshot.Add(0, "A", "station", ["News"]);
         snapshot.Add(0, "B", "station", ["Sports"]);
-        var result = new ChannelGroupResult();
-        snapshot.AddVisibleChannelsTo(result, [(channel.Id.ToString("N"), "station")]);
+        var result = View(snapshot, (channel.Id.ToString("N"), "station"));
 
         result.SetChannels(conflictIsVisible ? [channel] : []);
 
@@ -48,9 +54,7 @@ public class ChannelGroupTests
     public void AChannelWithoutAnExternalIdIsUnresolved(string? externalId)
     {
         var snapshot = new ChannelGroupSnapshot(Array.Empty<string>());
-        var result = new ChannelGroupResult();
-
-        snapshot.AddVisibleChannelsTo(result, [("viewer-channel", externalId!)]);
+        var result = View(snapshot, ("viewer-channel", externalId!));
 
         Assert.True(result.Partial);
         Assert.Empty(result.Groups);
@@ -65,9 +69,7 @@ public class ChannelGroupTests
         var ids = channels.Select(c => c.Item2).ToArray();
         ChannelGroupResult Read(ChannelGroupSnapshot snapshot) {
             snapshot.UpdateConflicts(known);
-            var result = new ChannelGroupResult();
-            snapshot.AddVisibleChannelsTo(result, channels);
-            return result;
+            return View(snapshot, channels);
         }
         var mixed = new ChannelGroupSnapshot(ids);
         foreach (var host in new[] { "A", "B", "A" }) mixed.Add(1, host, "same", ["Sports"]);
@@ -119,8 +121,7 @@ public class ChannelGroupTests
         if (stationReturned) snapshot.Add(0, "B", channel.Item2, ["News"]);
         snapshot.Add(0, "A", tracked, ["Music"], playlist: playlist);
         snapshot.UpdateConflicts(known, exceededBudget, limit: 1);
-        var result = new ChannelGroupResult();
-        snapshot.AddVisibleChannelsTo(result, [channel, ("retained", verifiedStation), ("recovered", tracked)]);
+        var result = View(snapshot, channel, ("retained", verifiedStation), ("recovered", tracked));
         Assert.Equal(["Sports"], result.Groups["retained"]);
         Assert.Equal(["Music"], result.Groups["recovered"]);
         if (missingTuner || !stationReturned)
@@ -158,8 +159,7 @@ public class ChannelGroupTests
             var retry = new ChannelGroupSnapshot([station]) { MissingTuner = missingTuner };
             retry.Add(0, "first", station, ["News"], playlist: original);
             retry.UpdateConflicts(known);
-            var result = new ChannelGroupResult();
-            retry.AddVisibleChannelsTo(result, [("visible", station)]);
+            var result = View(retry, ("visible", station));
 
             Assert.Equal(missingTuner, result.Partial);
             if (missingTuner)
@@ -188,8 +188,7 @@ public class ChannelGroupTests
         var truncated = new ChannelGroupSnapshot([station]);
         truncated.Add(0, "A", station, Enumerable.Range(0, 257).Select(i => $"Group {i}"));
         truncated.UpdateConflicts(known, overflow, limit: historyLimit);
-        var partial = new ChannelGroupResult();
-        truncated.AddVisibleChannelsTo(partial, [("visible", station)]);
+        var partial = View(truncated, ("visible", station));
         Assert.True(partial.Partial);
         Assert.Empty(partial.Groups);
         Assert.Equal(historyLimit, known.Count);
@@ -197,8 +196,7 @@ public class ChannelGroupTests
         var complete = new ChannelGroupSnapshot([station]);
         complete.Add(0, "A", station, ["News"]);
         complete.UpdateConflicts(known, overflow, limit: historyLimit);
-        var recovered = new ChannelGroupResult();
-        complete.AddVisibleChannelsTo(recovered, [("visible", station)]);
+        var recovered = View(complete, ("visible", station));
         Assert.False(recovered.Partial);
         Assert.Equal(["News"], recovered.Groups["visible"]);
         Assert.Empty(known);
@@ -265,8 +263,7 @@ public class ChannelGroupTests
         release.SetResult();
 
         await Task.WhenAll(first, conflicting, waiting);
-        var result = new ChannelGroupResult();
-        (await waiting).AddVisibleChannelsTo(result, [("visible", station)]);
+        var result = View(await waiting, ("visible", station));
         Assert.True(result.Partial);
         Assert.Empty(result.Groups);
         Assert.Empty(result.UnresolvedChannelIds!);

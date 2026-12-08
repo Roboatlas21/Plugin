@@ -8,6 +8,7 @@ const hostSource = fs.readFileSync(__dirname + '/host.js', 'utf8');
 const page = fs.readFileSync(__dirname + '/configPage.html', 'utf8');
 const embyPage = fs.readFileSync(__dirname + '/../../Emby/Emby.Plugins.Moonfin/Pages/moonfin.js', 'utf8');
 const { setImmediate: nextTurn } = require('node:timers/promises');
+const guideHosts = [['Jellyfin/Go', page, false], ['Emby', embyPage, true]];
 
 function deferred() {
     let resolve, reject;
@@ -148,84 +149,69 @@ function checked(html, key) {
     return tag.includes(' checked');
 }
 
+function guideRenderer(source, root, state, categories = [], groups = []) {
+    const document = { querySelector: () => root };
+    const context = vm.createContext({
+        document, defaultsState: state, defaultGuideCategories: categories,
+        availableDefaultGuideGroups: groups, defaultGuideGroupsMessage: '', guideKeyEncoder: null, esc: String,
+    });
+    vm.runInContext(pageFunction(source, 'renderDefaultGuideGroups'), context);
+    return (profile, preserveInputs) => source === embyPage
+        ? context.renderDefaultGuideGroups(document, profile, preserveInputs)
+        : context.renderDefaultGuideGroups(profile);
+}
+
+function trackFocusedShortcut(root, key) {
+    const document = {};
+    const shortcut = { getAttribute: () => key, checked: true, ownerDocument: document };
+    const replacement = { getAttribute: () => key, focus() { document.activeElement = this; } };
+    document.activeElement = shortcut;
+    let html;
+    root.querySelectorAll = () => [html === undefined ? shortcut : replacement];
+    Object.defineProperty(root, 'innerHTML', { get: () => html, set(value) { html = value; } });
+    return () => assert.equal(document.activeElement, replacement);
+}
+
 test('discovery keeps keyboard focus on the same guide shortcut', async () => {
     const ui = picker('Jellyfin', [], [['News']]);
-    const emby = vm.createContext({
-        defaultsState: { active: 'global' }, defaultGuideCategories: [['movies', 'Movies']],
-        availableDefaultGuideGroups: ['News'], defaultGuideGroupsMessage: '', esc: value => value,
-    });
-    vm.runInContext(pageFunction(embyPage, 'renderDefaultGuideGroups'), emby);
-    const renderEmby = root => emby.renderDefaultGuideGroups({ querySelector: () => root }, {}, true);
-    for (const [root, render] of [[ui.root, ui.reload], [{}, renderEmby]]) {
-        const browserDocument = {};
-        const original = { getAttribute: () => 'category:movies', checked: true, ownerDocument: browserDocument };
-        const replacement = { getAttribute: () => 'category:movies', focus() { browserDocument.activeElement = this; } };
-        browserDocument.activeElement = original;
-        let rendered = false;
-        let html = '';
-        root.querySelectorAll = () => [rendered ? replacement : original];
-        Object.defineProperty(root, 'innerHTML', {
-            get: () => html,
-            set(value) { html = value; rendered = true; },
-        });
-        await render(root);
-        assert.equal(browserDocument.activeElement, replacement);
-        assert.equal(checked(html, 'category:movies'), true);
+    const embyRoot = {};
+    const renderEmby = guideRenderer(embyPage, embyRoot, { active: 'global' }, [['movies', 'Movies']], ['News']);
+    for (const [root, render] of [[ui.root, ui.reload], [embyRoot, () => renderEmby({}, true)]]) {
+        const assertFocus = trackFocusedShortcut(root, 'category:movies');
+        await render();
+        assertFocus();
+        assert.equal(checked(root.innerHTML, 'category:movies'), true);
     }
 });
 
-for (const host of ['Jellyfin/Go', 'Emby']) {
+for (const [host, source] of guideHosts) {
     test(host + ' keeps focus on a shortcut while showing its saved checked state', () => {
-        const emby = host === 'Emby';
         const key = 'category:movies';
-        const document = {};
-        const before = { checked: true, ownerDocument: document, getAttribute: () => key };
-        const after = { getAttribute: () => key, focus() { document.activeElement = this; } };
-        const root = {
-            querySelectorAll() { return this.innerHTML == null ? [before] : [after]; },
-        };
-        document.activeElement = before;
-        document.querySelector = () => root;
-        const context = vm.createContext({
-            document, defaultGuideCategories: [['movies', 'Movies']], guideKeyEncoder: null,
-            defaultsState: { active: 'global', guideGroups: { names: [] } },
-            availableDefaultGuideGroups: [], defaultGuideGroupsMessage: '', esc: value => value,
-        });
-        vm.runInContext(pageFunction(emby ? embyPage : page, 'renderDefaultGuideGroups'), context);
-        if (emby) context.renderDefaultGuideGroups(document, { liveTvSavedFilters: [] });
-        else context.renderDefaultGuideGroups({ liveTvSavedFilters: [] });
+        const root = {};
+        const assertFocus = trackFocusedShortcut(root, key);
+        const render = guideRenderer(source, root, { active: 'global', guideGroups: { names: [] } }, [['movies', 'Movies']]);
 
+        render({ liveTvSavedFilters: [] });
         assert.equal(checked(root.innerHTML, key), false);
-        assert.equal(document.activeElement, after);
+        assertFocus();
     });
 
     test(host + ' keeps a pending removal visible until it is saved', () => {
-        const emby = host === 'Emby';
         const key = 'group:' + 'N'.repeat(1024);
-        const category = 'category:legacy';
+        const keys = [key, 'category:legacy'];
         const root = { innerHTML: '', querySelectorAll: () => [] };
-        const document = { querySelector: () => root };
-        const state = { active: 'global', guideGroups: { names: [] }, guidePinBase: [key, category] };
-        const context = vm.createContext({
-            document, defaultsState: state, defaultGuideCategories: [], guideKeyEncoder: null,
-            availableDefaultGuideGroups: [], defaultGuideGroupsMessage: '', esc: value => value,
-        });
-        vm.runInContext(pageFunction(emby ? embyPage : page, 'renderDefaultGuideGroups'), context);
-        const render = pins => emby ? context.renderDefaultGuideGroups(document, { liveTvSavedFilters: pins })
-            : context.renderDefaultGuideGroups({ liveTvSavedFilters: pins });
+        const state = { active: 'global', guideGroups: { names: [] }, guidePinBase: keys };
+        const render = guideRenderer(source, root, state);
 
-        render([]);
-        assert.equal(checked(root.innerHTML, key), false);
-        assert.equal(checked(root.innerHTML, category), false);
+        render({ liveTvSavedFilters: [] });
+        assert.deepEqual(keys.map(key => checked(root.innerHTML, key)), [false, false]);
         assert.ok(!root.innerHTML.includes('data-guide-filter="' + key + '" disabled'));
-        render([key, category]);
-        assert.equal(checked(root.innerHTML, key), true);
-        assert.equal(checked(root.innerHTML, category), true);
+        render({ liveTvSavedFilters: keys });
+        assert.deepEqual(keys.map(key => checked(root.innerHTML, key)), [true, true]);
 
         state.guidePinBase = [];
-        render([]);
-        assert.ok(!root.innerHTML.includes(key));
-        assert.ok(!root.innerHTML.includes(category));
+        render({ liveTvSavedFilters: [] });
+        for (const key of keys) assert.ok(!root.innerHTML.includes(key));
     });
 }
 
@@ -271,9 +257,8 @@ function pageFunction(source, name) {
     return match[0];
 }
 
-for (const [host, source] of [['Jellyfin/Go', page], ['Emby', embyPage]]) {
+for (const [host, source, emby] of guideHosts) {
     test(host + ' lets an admin copy hidden guide shortcuts as one global setting', () => {
-        const emby = host === 'Emby';
         const key = 'liveTvSavedFilters';
         const hiddenOnly = { global: { [key]: [] }, tv: { [key]: [] }, liveTvSavedFilterExclusions: ['group:News'] };
         const copy = { source: hiddenOnly, off: {}, settings: 'pick', pickedRows: ['DefaultPinnedGuideGroups'] };
@@ -338,9 +323,7 @@ async function openMoonbaseSettings(api) {
         { config, guideGroups, window: { moonbaseHost: { name: 'Plex' } } }, loadDraft);
     return { save, get profile() { return defaultsState.profiles.global; }, guideHtml() {
         const root = { innerHTML: '', querySelectorAll: () => [] };
-        vm.runInNewContext(pageFunction(page, 'renderDefaultGuideGroups') + '\nrenderDefaultGuideGroups(defaultsState.profiles.global);', {
-            defaultsState, document: { querySelector: () => root }, defaultGuideCategories: [], guideKeyEncoder: null, esc: value => value,
-        });
+        guideRenderer(page, root, defaultsState)(defaultsState.profiles.global);
         return root.innerHTML;
     } };
 }
@@ -370,9 +353,8 @@ test('Go confirms only the guide shortcuts retained by a successful save', async
     assert.deepEqual(Array.from(cached.DefaultUserSettings.liveTvSavedFilters), [atLimit]);
 });
 
-for (const host of ['Jellyfin/Go', 'Emby']) {
+for (const [host, source, emby] of guideHosts) {
     test(host + ' refreshes Apply Defaults after a save picks up a new shared shortcut', async () => {
-        const emby = host === 'Emby';
         const state = { active: 'global', profiles: { global: {} }, guideGroups: {} };
         const form = { querySelector: () => ({ value: '' }), querySelectorAll: () => [] };
         const actions = [];
@@ -393,7 +375,6 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
     });
 
     test(host + ' keeps Apply Defaults disabled during a redraw and pending request', async () => {
-        const emby = host === 'Emby';
         const save = deferred(), apply = deferred();
         let saves = 0, posts = 0;
         const button = { disabled: false, classList: { toggle() {} } };
@@ -415,7 +396,6 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
             getMoonfinAuthHeaders: () => ({}), moonfinAuthHeaders: () => ({}),
             fetch() { posts++; return apply.promise; },
         });
-        const source = emby ? embyPage : page;
         vm.runInContext(['runApplyDefaults', 'renderActionsCard'].map(name => pageFunction(source, name)).join('\n'), context);
         const start = () => context.runApplyDefaults(document);
         const redraw = () => emby ? context.renderActionsCard(document, 'apply') : context.renderActionsCard('apply');
@@ -536,9 +516,8 @@ for (const direct of [false, true]) {
     });
 }
 
-for (const host of ['Jellyfin/Go', 'Emby']) {
+for (const [host, , emby] of guideHosts) {
     test(host + ' keeps submitted edits separate from later changes in either tab', async () => {
-        const emby = host === 'Emby';
         const state = { active: 'global', profiles: {}, guideGroups: {}, guidePinBase: ['group:News'] };
         let pins = ['group:Sports'], displayed, writes = [], ack, failRead = false, rejectWrite = false, visit = 0;
         let libraryIds, romm = '', address = '', reads = 0, failOnRead, pendingRead;

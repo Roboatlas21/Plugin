@@ -18,6 +18,8 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     private readonly string _path = Directory.CreateTempSubdirectory("guide-pins-").FullName;
     private readonly MoonfinSettingsService _service;
     private readonly Guid _user = Guid.NewGuid();
+    private string SettingsFile => Path.Combine(_path, _user + ".json");
+
     public SavedGuideFiltersContractTests()
     {
 #if MOONFIN_EMBY_TESTS
@@ -26,7 +28,20 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         _service = new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path);
 #endif
     }
+
+    private MoonfinSettingsService NativeSyncService()
+    {
+#if MOONFIN_EMBY_TESTS
+        return _service;
+#else
+        return new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path,
+            RecordingHostProxy.Create<IServiceProvider>((_, _) => null));
+#endif
+    }
+
     public void Dispose() => Directory.Delete(_path, true);
+    private void Store(MoonfinUserSettings settings) =>
+        File.WriteAllText(SettingsFile, System.Text.Json.JsonSerializer.Serialize(settings));
     private Task<MoonfinUserSettings?> Read() => _service.GetUserSettingsAsync(_user);
     private Task<List<string>?> Edit(string profile, string action, string? pin = null, params string[] filters) =>
         _service.SaveProfileAsync(_user, profile, new MoonfinSettingsProfile(), notifySettingsChanged: false,
@@ -38,6 +53,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     private static LiveTvSavedFilterChange Change(string action, string pin) => new() { Action = action, Filter = pin };
     private List<string>? Pins(MoonfinUserSettings user, PluginConfiguration config) =>
         _service.ResolveProfile(user, "tv", config).LiveTvSavedFilters;
+    private async Task<List<string>?> StoredPins() => (await Read())!.Global!.LiveTvSavedFilters;
 
     [Theory]
     [InlineData("edit")]
@@ -47,14 +63,13 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     {
         const string global = "{\"a\":\"1\",\"b\":\"1\"}";
         const string device = "{\"a\":\"1\"}";
-        var settings = new MoonfinUserSettings
+        Store(new MoonfinUserSettings
         {
             SchemaVersion = 2,
             Global = new MoonfinSettingsProfile { HiddenContinueWatchingItems = global },
             Tv = new MoonfinSettingsProfile { HiddenContinueWatchingItems = device },
             HiddenContentBaselines = new() { ["tv"] = new HiddenContentBaseline { ContinueWatching = global } },
-        };
-        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(settings));
+        });
 
         await (operation switch
         {
@@ -176,16 +191,11 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     [Fact]
     public async Task PinSaveReturnsCommittedPinsWhenTheFileCannotBeReadAfterWriting()
     {
-#if MOONFIN_EMBY_TESTS
-        var service = _service;
-#else
-        var provider = RecordingHostProxy.Create<IServiceProvider>((_, _) => null);
-        var service = new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path, provider);
-#endif
+        var service = NativeSyncService();
         FileStream? lockedFile = null;
         // Native preference sync runs after the file has been committed, before the save returns.
-        service.BeforeNativeSyncWaitForTesting = id =>
-            lockedFile = File.Open(Path.Combine(_path, id + ".json"), FileMode.Open, FileAccess.Read, FileShare.None);
+        service.BeforeNativeSyncWaitForTesting = _ =>
+            lockedFile = File.Open(SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None);
         try
         {
             var pins = await service.SaveProfileAsync(_user, "tv", new() { HideWatchedInRecentRows = true },
@@ -198,7 +208,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         {
             lockedFile?.Dispose();
         }
-        Assert.Equal(["group:Sports"], (await Read())!.Global!.LiveTvSavedFilters);
+        Assert.Equal(["group:Sports"], await StoredPins());
     }
 
     [Theory]
@@ -210,7 +220,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Null(await _service.GetResolvedProfileAsync(_user, "tv"));
         Assert.Null(await _service.GetProfileForPullAsync(_user, "tv", includeLiveTvSavedFilters: true));
         await Edit("tv", "add", "group:Sports");
-        var primary = Path.Combine(_path, _user + ".json");
+        var primary = SettingsFile;
         var backup = AtomicFile.BackupPath(primary);
         var good = File.ReadAllText(primary);
         if (failure == "backup locked") File.Move(primary, backup);
@@ -236,7 +246,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
             File.WriteAllText(primary, good);
         }
         await Edit("tv", "add", "group:News");
-        Assert.Equal(["group:Sports", "group:News"], (await Read())!.Global!.LiveTvSavedFilters);
+        Assert.Equal(["group:Sports", "group:News"], await StoredPins());
     }
 
     [Fact]
@@ -280,7 +290,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Empty(stored.LiveTvSavedFilterExclusions!);
         await Edit("tv", "remove", pins[0]);
         await Edit("tv", "add", "group:extra");
-        Assert.Equal(1000, (await Read())!.Global!.LiveTvSavedFilters!.Count);
+        Assert.Equal(1000, (await StoredPins())!.Count);
     }
 
     [Fact]
@@ -304,7 +314,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         Assert.Equal("groups", fresh!.LiveTvCategoryDisplay);
         Assert.Empty(fresh.LiveTvSavedFilters!);
         Assert.Null((await Pull(false))!.LiveTvSavedFilters);
-        Assert.Null((await Read())!.Global!.LiveTvSavedFilters);
+        Assert.Null(await StoredPins());
     }
 
     [Fact]
@@ -316,7 +326,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         config.DefaultUserSettings!.LiveTvCategoryDisplay = "groups";
         var imported = new MoonfinUserSettings();
         MoonfinSettingsService.ApplySavedFilterChange(imported, new() { Action = "initializeIfAbsent", Filters = [local] }, ["group:Sports"]);
-        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(imported));
+        Store(imported);
         await Edit("mobile", "add", "group:Kids");
         await _service.SaveProfileAsync(_user, "mobile", new() { LiveTvSavedFilters = [] });
         await _service.SaveUserSettingsAsync(_user, new() {
@@ -344,27 +354,21 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         await _service.MergeDefaultsAsync(config, ["global"], ["liveTvSavedFilters"], [_user]);
         await Check("group:Sports", "group:News", local);
         await _service.ResetUsersToDefaultsAsync(config, ["global"], [_user], deleteOrphans: false);
-        Assert.Empty((await Read())!.Global!.LiveTvSavedFilters!);
+        Assert.Empty((await StoredPins())!);
         await Check("group:Sports", "group:News");
     }
 
     [Fact]
     public async Task MergingOnlyManagedPinsDoesNotSyncUnrelatedWatchedPreferences()
     {
-#if MOONFIN_EMBY_TESTS
-        var service = _service;
-#else
-        var provider = RecordingHostProxy.Create<IServiceProvider>((_, _) => null);
-        var service = new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path, provider);
-#endif
-        var profiles = new MoonfinUserSettings
+        var service = NativeSyncService();
+        Store(new MoonfinUserSettings
         {
             Global = new() { HideWatchedInRecentRows = false, LiveTvSavedFilters = [] },
             Desktop = new() { HideWatchedInRecentRows = false },
             Tv = new() { HideWatchedInRecentRows = true },
             LiveTvSavedFilterExclusions = ["group:Sports"],
-        };
-        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(profiles));
+        });
         var calls = 0;
         service.BeforeNativeSyncWaitForTesting = _ => calls++;
         var config = Defaults("group:Sports");
@@ -381,12 +385,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     [Fact]
     public async Task PinOperationsOnlySyncNativeHideWatchedWhenAlsoSavingOrdinarySettings()
     {
-#if MOONFIN_EMBY_TESTS
-        var service = _service;
-#else
-        var provider = RecordingHostProxy.Create<IServiceProvider>((_, _) => null);
-        var service = new MoonfinSettingsService(new NoOpLogger<MoonfinSettingsService>(), _path, provider);
-#endif
+        var service = NativeSyncService();
         var source = Guid.NewGuid();
         await service.SaveProfileAsync(_user, "tv", new() { HideWatchedInRecentRows = true });
         await service.SaveProfileAsync(_user, "global", new() { HideWatchedInRecentRows = false });
@@ -397,7 +396,7 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
 
         Assert.Equal(1, await service.CopySettingsAsync(source, [_user], ["global"], ["liveTvSavedFilters"], replace: false));
         Assert.Equal(0, calls);
-        Assert.Equal(["group:News"], (await Read())!.Global!.LiveTvSavedFilters);
+        Assert.Equal(["group:News"], await StoredPins());
 
         await service.SaveProfileAsync(_user, "tv", new() { LiveTvCategoryDisplay = "groups" },
             savedFilterChange: Change("add", "group:Sports"));
@@ -416,15 +415,15 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         var source = Guid.NewGuid();
         Assert.Null(await _service.SaveProfileAsync(source, "global", new() { ClockBehavior = "never" }));
         Assert.Equal([pin], await Edit("tv", "initializeIfAbsent", null, pin));
-        Assert.Equal([pin], (await Read())!.Global!.LiveTvSavedFilters);
+        Assert.Equal([pin], await StoredPins());
 
         Assert.Equal(1, await _service.CopySettingsAsync(source, [_user], ["global"], keys: null, replace: true));
-        Assert.Empty((await Read())!.Global!.LiveTvSavedFilters!);
+        Assert.Empty((await StoredPins())!);
         Assert.Empty((await Edit("tv", "initializeIfAbsent", null, pin))!);
-        Assert.Empty((await Read())!.Global!.LiveTvSavedFilters!);
+        Assert.Empty((await StoredPins())!);
 
         await Edit("tv", "add", pin);
-        Assert.Equal([pin], (await Read())!.Global!.LiveTvSavedFilters);
+        Assert.Equal([pin], await StoredPins());
     }
 
     [Fact]
@@ -466,12 +465,11 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
         {
             Kind = "pluginDynamic", PluginSource = "custom", PluginSection = "my-row", PluginDisplayText = label,
         };
-        var settings = new MoonfinUserSettings
+        Store(new MoonfinUserSettings
         {
             Global = new() { HomeSections = [Row("Global label")] },
             Mobile = new() { HomeSections = [Row("Mobile label")] },
-        };
-        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(settings));
+        });
 
         await Edit("mobile", "add", "group:Sports");
         var stored = (await Read())!;

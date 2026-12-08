@@ -96,28 +96,31 @@ public class ChannelGroupTests
         }
     }
 
-    [Fact]
-    public void TruncatedGroupsCannotResolveAKnownStationConflict()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void TruncatedGroupsCannotResolveAStationConflict(int historyLimit)
     {
         const string station = "same";
         var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var conflict = new ChannelGroupSnapshot([station]);
         conflict.Add(0, "A", station, ["Sports"]);
         conflict.Add(0, "B", station, ["News"]);
-        conflict.UpdateConflicts(known);
+        var overflow = conflict.UpdateConflicts(known, limit: historyLimit);
+        Assert.Equal(historyLimit == 0, overflow);
 
         var truncated = new ChannelGroupSnapshot([station]);
         truncated.Add(0, "A", station, Enumerable.Range(0, 257).Select(i => $"Group {i}"));
-        truncated.UpdateConflicts(known);
+        truncated.UpdateConflicts(known, overflow, limit: historyLimit);
         var partial = new ChannelGroupResult();
         truncated.AddVisibleChannelsTo(partial, [("visible", station)]);
         Assert.True(partial.Partial);
         Assert.Empty(partial.Groups);
-        Assert.Contains(station, known.Keys);
+        Assert.Equal(historyLimit, known.Count);
 
         var complete = new ChannelGroupSnapshot([station]);
         complete.Add(0, "A", station, ["News"]);
-        complete.UpdateConflicts(known);
+        complete.UpdateConflicts(known, overflow, limit: historyLimit);
         var recovered = new ChannelGroupResult();
         complete.AddVisibleChannelsTo(recovered, [("visible", station)]);
         Assert.False(recovered.Partial);

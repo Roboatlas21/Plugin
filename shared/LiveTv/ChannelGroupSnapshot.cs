@@ -83,10 +83,11 @@ namespace Moonfin.LiveTv
                 else if (known.Count < limit) known.Add(id, playlist);
                 else overflow = true;
             }
-            // Once history was dropped, a partial source read cannot rule out an old conflict.
-            if (overflow && MissingTuner)
+            // Once history was dropped, missing tuners or truncated labels cannot rule out an old conflict.
+            if (overflow)
             {
-                foreach (var id in _channels.Keys)
+                IEnumerable<string> unverifiedIds = MissingTuner ? _channels.Keys : _incompleteGroups;
+                foreach (var id in unverifiedIds)
                     if (!_reused.Contains(id)) _ambiguous.TryAdd(id, null);
             }
             return overflow;

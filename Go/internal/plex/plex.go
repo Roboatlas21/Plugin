@@ -220,6 +220,9 @@ func genreKey(key any) string {
 	}
 	digits := strings.TrimLeft(match[2]+match[3], "0")
 	if digits == "" {
+		if !isString {
+			return "0"
+		}
 		return match[1] + "0"
 	}
 	significant := strings.TrimRight(digits, "0")

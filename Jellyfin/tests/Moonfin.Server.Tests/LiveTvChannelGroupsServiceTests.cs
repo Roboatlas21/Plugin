@@ -43,7 +43,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null,
         Func<bool, CancellationToken, Task<List<ChannelInfo>>>? loadXtream = null,
-        Func<TaskResult>? readHistory = null, Action? onFindXtream = null)
+        Func<TaskResult?>? readHistory = null, Action? onFindXtream = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -428,12 +428,14 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         else Assert.Equal("News", Assert.Single(recovered.Groups[id]));
     }
 
-    [Fact]
-    public async Task UnreadableGuideHistoryLeavesTheViewersChannelsAvailableAsPartial()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOrUnreadableGuideHistoryLeavesTheViewersChannelsAvailableAsPartial(bool noResult)
     {
         var historyAvailable = false;
-        using var service = Service(_ => [_m3u], readHistory: () => historyAvailable
-            ? _import : throw new IOException("Could not read task history."));
+        using var service = Service(viewer => viewer == _viewer ? [_m3u] : [], readHistory: () => historyAvailable
+            ? _import : noResult ? null : throw new IOException("Could not read task history."));
 
         var partial = await service.GetAsync(_viewer, default);
 
@@ -441,8 +443,17 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Single(partial.Channels);
         Assert.Empty(partial.Groups);
         Assert.Equal(_m3u.Id.ToString("N"), Assert.Single(partial.UnresolvedChannelIds!));
+        if (noResult)
+        {
+            var empty = await service.GetAsync(Guid.NewGuid(), default);
+            Assert.False(empty.Supported);
+            Assert.False(empty.Partial);
+            Assert.Empty(empty.Channels);
+        }
         historyAvailable = true;
-        Assert.False((await service.GetAsync(_viewer, default)).Partial);
+        var restored = await service.GetAsync(_viewer, default);
+        Assert.False(restored.Partial);
+        Assert.Equal("News", Assert.Single(restored.Groups[_m3u.Id.ToString("N")]));
     }
 
     [Fact]

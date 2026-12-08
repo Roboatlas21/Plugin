@@ -109,13 +109,14 @@ public sealed class LiveTvChannelGroupsService(
 
     private async Task ReadM3uAsync(ChannelGroupSnapshot result, CancellationToken token)
     {
-        var configured = ((LiveTvOptions)config.GetConfiguration("livetv")).TunerHosts;
-        var import = tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == "RefreshGuide")?.LastExecutionResult;
-        if (import != null && import.Status != TaskCompletionStatus.Completed)
+        var worker = tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == "RefreshGuide");
+        var import = worker?.LastExecutionResult;
+        if (worker != null && import?.Status != TaskCompletionStatus.Completed)
         {
             result.MissingTuner = true;
             return;
         }
+        var configured = ((LiveTvOptions)config.GetConfiguration("livetv")).TunerHosts;
         // Read the imported M3U lineup instead of downloading the playlist again.
         // Jellyfin's tuner may refetch it even with caching enabled.
         // Jellyfin derives M3U channel IDs from the playlist URL and stream URL, not the tuner ID.

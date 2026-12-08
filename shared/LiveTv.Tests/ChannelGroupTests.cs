@@ -77,28 +77,32 @@ public class ChannelGroupTests
     {
         var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var changed = new ChannelGroupSnapshot(["first", "second"]);
+        var playlist = Guid.NewGuid();
         foreach (var id in new[] { "first", "second" })
         {
-            changed.Add(0, "A", id, ["Sports"]);
-            changed.Add(0, "B", id, ["News"]);
+            changed.Add(0, "A", id, ["Sports"], playlist: playlist);
+            changed.Add(0, "B", id, ["News"], playlist: playlist);
         }
         var exceededBudget = changed.UpdateConflicts(known, limit: 1);
         Assert.True(exceededBudget);
         Assert.Single(known);
 
+        var tracked = Assert.Single(known.Keys);
         var channel = ("visible", Assert.Single(new[] { "first", "second" }.Except(known.Keys)));
         const string verifiedStation = "verified";
         var verified = new Dictionary<string, ChannelGroupSnapshot.Source>
         {
             [verifiedStation] = new(0, "B", verifiedStation, ["Sports"], null)
         };
-        var snapshot = new ChannelGroupSnapshot([channel.Item2, verifiedStation]) { MissingTuner = missingTuner };
+        var snapshot = new ChannelGroupSnapshot([channel.Item2, verifiedStation, tracked]) { MissingTuner = missingTuner };
         snapshot.ReuseVerifiedGroups(verified, known);
         if (stationReturned) snapshot.Add(0, "B", channel.Item2, ["News"]);
+        snapshot.Add(0, "A", tracked, ["Music"], playlist: playlist);
         snapshot.UpdateConflicts(known, exceededBudget, limit: 1);
         var result = new ChannelGroupResult();
-        snapshot.AddVisibleChannelsTo(result, [channel, ("retained", verifiedStation)]);
+        snapshot.AddVisibleChannelsTo(result, [channel, ("retained", verifiedStation), ("recovered", tracked)]);
         Assert.Equal(["Sports"], result.Groups["retained"]);
+        Assert.Equal(["Music"], result.Groups["recovered"]);
         if (missingTuner || !stationReturned)
         {
             Assert.True(result.Partial);

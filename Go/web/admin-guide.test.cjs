@@ -195,9 +195,10 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
     test(host + ' keeps a pending removal visible until it is saved', () => {
         const emby = host === 'Emby';
         const key = 'group:' + 'N'.repeat(1024);
+        const category = 'category:legacy';
         const root = { innerHTML: '', querySelectorAll: () => [] };
         const document = { querySelector: () => root };
-        const state = { active: 'global', guideGroups: { names: [] }, guidePinBase: [key] };
+        const state = { active: 'global', guideGroups: { names: [] }, guidePinBase: [key, category] };
         const context = vm.createContext({
             document, defaultsState: state, defaultGuideCategories: [], guideKeyEncoder: null,
             availableDefaultGuideGroups: [], defaultGuideGroupsMessage: '', esc: value => value,
@@ -208,13 +209,16 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
 
         render([]);
         assert.equal(checked(root.innerHTML, key), false);
+        assert.equal(checked(root.innerHTML, category), false);
         assert.ok(!root.innerHTML.includes('data-guide-filter="' + key + '" disabled'));
-        render([key]);
+        render([key, category]);
         assert.equal(checked(root.innerHTML, key), true);
+        assert.equal(checked(root.innerHTML, category), true);
 
         state.guidePinBase = [];
         render([]);
         assert.ok(!root.innerHTML.includes(key));
+        assert.ok(!root.innerHTML.includes(category));
     });
 }
 
@@ -222,11 +226,13 @@ test('Plex guide picker uses provider groups and keeps edits; failure and Silo r
     const atLimit = 'group:' + 'é'.repeat(509);
     const tooLong = atLimit + 'x';
     const unsavedLong = tooLong + 'y';
-    const plex = picker('Plex', ['category:premiere', 'group:Legacy', atLimit, tooLong],
+    const plex = picker('Plex', ['category:premiere', 'category:sports', 'group:Legacy', atLimit, tooLong],
         [['Sports', 'Sports', 'News', unsavedLong.slice('group:'.length)], ['News']]);
     await plex.reload();
     assert.deepEqual(plex.calls, ['https://moonbase.test/Moonfin/Defaults?includeLiveTvGroups=true']);
     assert.equal(checked(plex.root.innerHTML, 'category:premiere'), true);
+    assert.equal(checked(plex.root.innerHTML, 'category:sports'), true);
+    assert.ok(!plex.root.innerHTML.includes('data-guide-filter="category:news"'));
     assert.equal(checked(plex.root.innerHTML, 'group:Legacy'), true);
     assert.equal(checked(plex.root.innerHTML, atLimit), true);
     assert.ok(plex.root.innerHTML.includes('data-guide-filter="' + tooLong + '" checked'));
@@ -236,10 +242,12 @@ test('Plex guide picker uses provider groups and keeps edits; failure and Silo r
     assert.equal((plex.root.innerHTML.match(/data-guide-filter="group:Sports"/g) || []).length, 1);
     plex.root.inputs = [
         { checked: false, getAttribute: () => 'category:premiere' },
+        { checked: false, getAttribute: () => 'category:sports' },
         { checked: true, getAttribute: () => 'group:News' },
     ];
     await plex.reload();
     assert.equal(checked(plex.root.innerHTML, 'category:premiere'), false);
+    assert.equal(checked(plex.root.innerHTML, 'category:sports'), false);
     assert.equal(checked(plex.root.innerHTML, 'group:News'), true);
     const failed = picker('Plex', [], [new Error('unavailable')]);
     await failed.reload();

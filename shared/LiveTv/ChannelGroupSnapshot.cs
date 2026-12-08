@@ -57,6 +57,7 @@ namespace Moonfin.LiveTv
         private readonly Dictionary<string, Guid?> _ambiguous = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _reused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string>? _recoveredPlaylistConflicts;
         private bool _conflictHistoryOverflow;
         public bool MissingTuner { get; set; }
 
@@ -70,7 +71,11 @@ namespace Moonfin.LiveTv
                     if (!known.TryGetValue(id, out var playlist)) continue;
                     if (!_reused.Contains(id) && IsVerified(id) &&
                         (!MissingTuner || (playlist != null && playlist == _channels[id].Playlist)))
+                    {
                         known.Remove(id);
+                        if (MissingTuner)
+                            (_recoveredPlaylistConflicts ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(id);
+                    }
                     else
                         _ambiguous.TryAdd(id, playlist);
                 }
@@ -108,6 +113,7 @@ namespace Moonfin.LiveTv
         // Once history was dropped, an unverified station could have a forgotten conflict.
         private bool IsAmbiguous(string id) => _ambiguous.ContainsKey(id) ||
             (_conflictHistoryOverflow && _visibleIds.Contains(id) && !_reused.Contains(id) &&
+                _recoveredPlaylistConflicts?.Contains(id) != true &&
                 (MissingTuner || !HasExactGroups(id)));
 
         private bool IsVerified(string id) => !IsAmbiguous(id) && HasExactGroups(id);

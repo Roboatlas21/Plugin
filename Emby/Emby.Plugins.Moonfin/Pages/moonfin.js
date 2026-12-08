@@ -2972,6 +2972,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         if (Array.isArray(defaultsState.guidePinBase)) {
             defaultsState.guidePinBase.forEach(function(key) { if (typeof key === 'string') knownPins.add(key); });
         }
+        var categories = new Map(defaultGuideCategories.map(function(category) {
+            return ['category:' + category[0], category[1]];
+        }));
+        knownPins.forEach(function(key) {
+            if (key.startsWith('category:') && !categories.has(key)) categories.set(key, key.slice(9) || key);
+        });
         var names = Array.from(new Set(Array.from(knownPins).filter(function(key) { return key.startsWith('group:'); })
             .map(function(key) { return key.slice(6); }).concat(availableDefaultGuideGroups)));
         function checkbox(key, label) {
@@ -2983,7 +2989,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
                 esc(label) + (tooLong ? ' (too long to pin)' : '') + '</span></label>';
         }
         host.innerHTML = '<div style="font-weight:600;padding:5px 3px;">Program Categories</div>' +
-            defaultGuideCategories.map(function(category) { return checkbox('category:' + category[0], category[1]); }).join('') +
+            Array.from(categories, function(category) { return checkbox(category[0], category[1]); }).join('') +
             '<div style="font-weight:600;padding:8px 3px 5px;">Channel Groups</div>' +
             names.map(function(name) { return checkbox('group:' + name, name); }).join('') +
             (defaultGuideGroupsMessage || (names.length ? '' : 'No channel tags available.'));

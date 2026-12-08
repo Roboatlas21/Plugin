@@ -522,6 +522,55 @@ func TestGuidePinOnlyEditDoesNotStripAnExistingPersonalKey(t *testing.T) {
 	wantValue(t, prefs["global"].(M)["tmdbApiKey"], storedKey)
 }
 
+func TestGuidePinOnlySavesPreserveHiddenItemsAndTheirBaseline(t *testing.T) {
+	const global = `{"a":"1","b":"1"}`
+	const device = `{"a":"1"}`
+	const field = "hiddenContinueWatchingItems"
+	const path = "/Moonfin/Settings/Profile/tv"
+	for _, operation := range []string{"edit", "apply", "copy"} {
+		t.Run(operation, func(t *testing.T) {
+			s := newTestServer()
+			id := Identity{UserID: userMain.user, ProfileID: userMain.profileID}
+			wantValue(t, s.storeEnvelope(t.Context(), id, M{
+				"global":                 M{field: global},
+				"tv":                     M{field: device},
+				"hiddenContentBaselines": M{"tv": M{"continueWatching": global}},
+			}), nil)
+			target := []string{fmt.Sprint(userMain.user)}
+			switch operation {
+			case "apply":
+				saveConfig(t, s, M{"DefaultUserSettings": M{"liveTvSavedFilters": []string{"group:News"}}})
+				postGuideSettings(t, s, adminMain, "/Moonfin/Admin/ApplyDefaults", M{
+					"userIds": target, "profiles": []string{"global"}, "keys": []string{"liveTvSavedFilters"},
+				}, http.StatusOK)
+			case "copy":
+				postGuideSettings(t, s, other, path, guideEdit("add", "group:News"), http.StatusOK)
+				postGuideSettings(t, s, adminMain, "/Moonfin/Admin/CopySettings", M{
+					"fromUserId": fmt.Sprint(other.user), "toUserIds": target, "profiles": []string{"global"}, "keys": []string{"liveTvSavedFilters"},
+				}, http.StatusOK)
+			default:
+				postGuideSettings(t, s, userMain, path, guideEdit("add", "group:News"), http.StatusOK)
+			}
+
+			stored, err := s.loadEnvelope(t.Context(), id)
+			wantValue(t, err, nil)
+			wantValue(t, stored["global"].(M)[field], global)
+			wantValue(t, stored["tv"].(M)[field], device)
+			wantValue(t, stored["hiddenContentBaselines"].(M)["tv"].(M)["continueWatching"], global)
+
+			edit := guideEdit("add", "group:Sports")
+			edit["profile"] = M{"clockBehavior": "always"}
+			postGuideSettings(t, s, userMain, path, edit, http.StatusOK)
+			stored, err = s.loadEnvelope(t.Context(), id)
+			wantValue(t, err, nil)
+			wantValue(t, stored["global"].(M)[field], device)
+			wantValue(t, stored["tv"].(M)[field], nil)
+			wantValue(t, stored["tv"].(M)["clockBehavior"], "always")
+			assertResolvedGuidePins(t, s, userMain, nil, "group:News", "group:Sports")
+		})
+	}
+}
+
 func TestAdminConfigurationRemovesOnlyMalformedPinsAlreadyStored(t *testing.T) {
 	s := newTestServer()
 	malformed := M{"legacy": []any{"value"}}

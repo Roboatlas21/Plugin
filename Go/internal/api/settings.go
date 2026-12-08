@@ -272,13 +272,13 @@ func (s *Server) handlePostProfile(w http.ResponseWriter, r *http.Request) {
 			change.Defaults = settings.AdminSavedFilters(cfg.Defaults["liveTvSavedFilters"])
 			// A pin-only edit writes shared settings and leaves absent device profiles alone.
 			delete(cleaned, "liveTvSavedFilters")
-			targetProfile := name
-			keys := serverKeys(cfg)
+			now := time.Now()
+			var updated M
 			if len(cleaned) == 0 {
-				targetProfile = "global"
-				keys = settings.ServerKeys{}
+				updated = settings.SaveGuidePinsOnly(env, clientID, now)
+			} else {
+				updated = settings.SaveProfile(env, name, cleaned, clientID, serverKeys(cfg), now)
 			}
-			updated := settings.SaveProfile(env, targetProfile, cleaned, clientID, keys, time.Now())
 			if err := settings.ApplySavedFilterChange(updated, change); err != nil {
 				return nil, err
 			}
@@ -603,7 +603,11 @@ func (s *Server) applyDefaults(w http.ResponseWriter, r *http.Request, req apply
 					}
 				}
 				if len(layer) > 0 {
-					env = settings.SaveProfile(env, p, clone(layer), by, serverKeys(cfg), time.Now())
+					if len(layer) == 1 && layer["liveTvSavedFilters"] != nil {
+						env = settings.SaveGuidePinsOnly(env, by, time.Now())
+					} else {
+						env = settings.SaveProfile(env, p, clone(layer), by, serverKeys(cfg), time.Now())
+					}
 					if p == "global" {
 						settings.MergeAdminSavedFilters(env, layer["liveTvSavedFilters"])
 					}
@@ -758,13 +762,16 @@ func (s *Server) handleCopySettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for p, c := range copies {
+			_, selectedPins := c["liveTvSavedFilters"]
 			if req.Replace {
 				target = settings.ReplaceProfile(target, p, clone(c), "admin-copy", serverKeys(cfg), time.Now())
+			} else if p == "global" && len(c) == 1 && selectedPins {
+				target = settings.SaveGuidePinsOnly(target, "admin-copy", time.Now())
 			} else {
 				target = settings.SaveProfile(target, p, clone(c), "admin-copy", serverKeys(cfg), time.Now())
 			}
 			// An explicit copy initializes the target even when the source has no pins.
-			if _, selected := c["liveTvSavedFilters"]; p == "global" && (selected || req.Replace) {
+			if p == "global" && (selectedPins || req.Replace) {
 				target["global"].(M)["liveTvSavedFilters"] = settings.StoredSavedFilters(env)
 				if excluded := env["liveTvSavedFilterExclusions"]; excluded != nil {
 					target["liveTvSavedFilterExclusions"] = excluded

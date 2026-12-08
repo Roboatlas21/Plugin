@@ -86,6 +86,19 @@ func SaveProfile(env M, name string, incoming M, clientID string, keys ServerKey
 	return env
 }
 
+// SaveGuidePinsOnly prepares the global profile for a shortcut edit without merging other settings.
+func SaveGuidePinsOnly(env M, clientID string, now time.Time) M {
+	if env == nil {
+		env = M{"syncEnabled": true}
+	}
+	if _, ok := env["global"].(M); !ok {
+		env["global"] = M{}
+	}
+	preserveSavedFilters(env, savedGlobalFilters(env))
+	recordSave(env, clientID, now)
+	return env
+}
+
 // PersonalKeys are a user's own keys and hidden items rather than
 // preferences, so copying settings to someone else never moves them.
 var PersonalKeys = []string{"seerrApiKey", "mdblistApiKey", "tmdbApiKey", "hiddenContinueWatchingItems", "hiddenNextUpSeries"}
@@ -451,13 +464,17 @@ func mergeProfile(existing, incoming M) {
 
 func finish(env M, clientID string, keys ServerKeys, now time.Time, stored map[string]*string) {
 	stripServerKeys(env, keys)
+	recordSave(env, clientID, now)
+	moveHidingToGlobal(env, stored)
+}
+
+func recordSave(env M, clientID string, now time.Time) {
 	if clientID == "" {
 		clientID = "unknown"
 	}
 	env["lastUpdated"] = now.UnixMilli()
 	env["lastUpdatedBy"] = clientID
 	env["schemaVersion"] = 2
-	moveHidingToGlobal(env, stored)
 }
 
 func stripServerKeys(env M, keys ServerKeys) {

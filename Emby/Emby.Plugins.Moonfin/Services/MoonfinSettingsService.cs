@@ -512,7 +512,7 @@ namespace Emby.Plugins.Moonfin.Services
                 settings.LastUpdatedBy = clientId ?? "unknown";
                 settings.SchemaVersion = 2;
 
-                MoveContentHidingToGlobal(settings, storedHiddenContinueWatching, storedHiddenNextUp);
+                if (!pinsOnly) MoveContentHidingToGlobal(settings, storedHiddenContinueWatching, storedHiddenNextUp);
 
                 settingsChanged = SettingsDiffer(beforeComparisonJson, settings);
 

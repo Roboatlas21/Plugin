@@ -39,6 +39,45 @@ public sealed class SavedGuideFiltersContractTests : IDisposable
     private List<string>? Pins(MoonfinUserSettings user, PluginConfiguration config) =>
         _service.ResolveProfile(user, "tv", config).LiveTvSavedFilters;
 
+    [Theory]
+    [InlineData("edit")]
+    [InlineData("apply")]
+    [InlineData("copy")]
+    public async Task PinOnlySavesPreserveHiddenItemsAndTheirBaseline(string operation)
+    {
+        const string global = "{\"a\":\"1\",\"b\":\"1\"}";
+        const string device = "{\"a\":\"1\"}";
+        var settings = new MoonfinUserSettings
+        {
+            SchemaVersion = 2,
+            Global = new MoonfinSettingsProfile { HiddenContinueWatchingItems = global },
+            Tv = new MoonfinSettingsProfile { HiddenContinueWatchingItems = device },
+            HiddenContentBaselines = new() { ["tv"] = new HiddenContentBaseline { ContinueWatching = global } },
+        };
+        File.WriteAllText(Path.Combine(_path, _user + ".json"), System.Text.Json.JsonSerializer.Serialize(settings));
+
+        await (operation switch
+        {
+            "apply" => _service.SaveProfileAsync(_user, "global", new MoonfinSettingsProfile { LiveTvSavedFilters = ["group:News"] },
+                notifySettingsChanged: false, mergeAdminGuidePins: true),
+            "copy" => _service.SaveProfileAsync(_user, "global", new MoonfinSettingsProfile { LiveTvSavedFilters = ["group:News"] },
+                notifySettingsChanged: false, guidePinSource: new MoonfinUserSettings { Global = new MoonfinSettingsProfile { LiveTvSavedFilters = ["group:News"] } }),
+            _ => Edit("tv", "add", "group:News"),
+        });
+
+        var afterPinOnly = (await Read())!;
+        Assert.Equal(global, afterPinOnly.Global!.HiddenContinueWatchingItems);
+        Assert.Equal(device, afterPinOnly.Tv!.HiddenContinueWatchingItems);
+        Assert.Equal(global, afterPinOnly.HiddenContentBaselines!["tv"].ContinueWatching);
+
+        await _service.SaveProfileAsync(_user, "tv", new MoonfinSettingsProfile { ClockBehavior = "always" },
+            notifySettingsChanged: false, savedFilterChange: Change("add", "group:Sports"));
+        var afterCombined = (await Read())!;
+        Assert.Equal(device, afterCombined.Global!.HiddenContinueWatchingItems);
+        Assert.Null(afterCombined.Tv!.HiddenContinueWatchingItems);
+        Assert.Equal("always", afterCombined.Tv.ClockBehavior);
+    }
+
     [Fact]
     public void AdminGuidePinsRejectInvalidXmlWithoutChangingValidUnicodeKeys()
     {

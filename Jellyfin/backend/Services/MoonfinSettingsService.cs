@@ -592,9 +592,9 @@ public class MoonfinSettingsService
             settings.LastUpdatedBy = clientId ?? "unknown";
             settings.SchemaVersion = 2;
 
-            MoveContentHidingToGlobal(settings, storedHiddenContinueWatching, storedHiddenNextUp);
             if (!pinsOnly)
             {
+                MoveContentHidingToGlobal(settings, storedHiddenContinueWatching, storedHiddenNextUp);
                 PropagateCustomHomeSectionsAcrossProfiles(
                     settings,
                     savedProfile,

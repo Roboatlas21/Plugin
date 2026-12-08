@@ -68,8 +68,12 @@ public class ChannelGroupTests
         Assert.Empty(known);
     }
 
-    [Fact]
-    public void APartialSourceCannotResolveAnUntrackedConflictAfterHistoryFills()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void OnlyAnExactCompleteReadCanResolveAnUntrackedConflictAfterHistoryFills(bool missingTuner, bool stationReturned)
     {
         var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         var changed = new ChannelGroupSnapshot(["first", "second"]);
@@ -83,16 +87,28 @@ public class ChannelGroupTests
         Assert.Single(known);
 
         var channel = ("visible", Assert.Single(new[] { "first", "second" }.Except(known.Keys)));
-        foreach (var missingTuner in new[] { true, false })
+        const string verifiedStation = "verified";
+        var verified = new Dictionary<string, ChannelGroupSnapshot.Source>
         {
-            var snapshot = new ChannelGroupSnapshot([channel.Item2]) { MissingTuner = missingTuner };
-            snapshot.Add(0, "B", channel.Item2, ["News"]);
-            snapshot.UpdateConflicts(known, exceededBudget, limit: 1);
-            var result = new ChannelGroupResult();
-            snapshot.AddVisibleChannelsTo(result, [channel]);
-            Assert.Equal(missingTuner, result.Partial);
-            if (missingTuner) Assert.Empty(result.Groups);
-            else Assert.Equal(["News"], result.Groups["visible"]);
+            [verifiedStation] = new(0, "B", verifiedStation, ["Sports"], null)
+        };
+        var snapshot = new ChannelGroupSnapshot([channel.Item2, verifiedStation]) { MissingTuner = missingTuner };
+        snapshot.ReuseVerifiedGroups(verified, known);
+        if (stationReturned) snapshot.Add(0, "B", channel.Item2, ["News"]);
+        snapshot.UpdateConflicts(known, exceededBudget, limit: 1);
+        var result = new ChannelGroupResult();
+        snapshot.AddVisibleChannelsTo(result, [channel, ("retained", verifiedStation)]);
+        Assert.Equal(["Sports"], result.Groups["retained"]);
+        if (missingTuner || !stationReturned)
+        {
+            Assert.True(result.Partial);
+            Assert.DoesNotContain("visible", result.Groups.Keys);
+            Assert.Empty(result.UnresolvedChannelIds!);
+        }
+        else
+        {
+            Assert.False(result.Partial);
+            Assert.Equal(["News"], result.Groups["visible"]);
         }
     }
 

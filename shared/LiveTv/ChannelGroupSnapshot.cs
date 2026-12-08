@@ -57,6 +57,7 @@ namespace Moonfin.LiveTv
         private readonly Dictionary<string, Guid?> _ambiguous = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _reused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _conflictHistoryOverflow;
         public bool MissingTuner { get; set; }
 
         // A conflict confined to one M3U playlist can recover when that playlist has a complete read.
@@ -83,13 +84,7 @@ namespace Moonfin.LiveTv
                 else if (known.Count < limit) known.Add(id, playlist);
                 else overflow = true;
             }
-            // Once history was dropped, missing tuners or truncated labels cannot rule out an old conflict.
-            if (overflow)
-            {
-                IEnumerable<string> unverifiedIds = MissingTuner ? _channels.Keys : _incompleteGroups;
-                foreach (var id in unverifiedIds)
-                    if (!_reused.Contains(id)) _ambiguous.TryAdd(id, null);
-            }
+            _conflictHistoryOverflow = overflow;
             return overflow;
         }
 
@@ -107,8 +102,15 @@ namespace Moonfin.LiveTv
 
         public bool HasVerifiedGroups => _visibleIds.All(IsVerified);
 
-        private bool IsVerified(string id) => !_ambiguous.ContainsKey(id) && !_incompleteGroups.Contains(id) &&
+        private bool HasExactGroups(string id) => !_incompleteGroups.Contains(id) &&
             _channels.TryGetValue(id, out var source) && source.ExternalId == id;
+
+        // Once history was dropped, an unverified station could have a forgotten conflict.
+        private bool IsAmbiguous(string id) => _ambiguous.ContainsKey(id) ||
+            (_conflictHistoryOverflow && _visibleIds.Contains(id) && !_reused.Contains(id) &&
+                (MissingTuner || !HasExactGroups(id)));
+
+        private bool IsVerified(string id) => !IsAmbiguous(id) && HasExactGroups(id);
 
         public void RetainVerifiedGroups(Dictionary<string, Source> verified, Queue<string> retainedOrder)
         {
@@ -177,7 +179,7 @@ namespace Moonfin.LiveTv
             foreach (var channel in channels)
             {
                 var externalId = channel.ExternalId;
-                var ambiguous = externalId != null && _ambiguous.ContainsKey(externalId);
+                var ambiguous = externalId != null && IsAmbiguous(externalId);
                 if (string.IsNullOrEmpty(externalId) || ambiguous ||
                     !_channels.TryGetValue(externalId, out var source) || source.ExternalId != externalId)
                 {

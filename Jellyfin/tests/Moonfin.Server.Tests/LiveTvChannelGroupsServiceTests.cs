@@ -292,6 +292,28 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ViewerCanReuseGroupsFromSeparateReadsOfTheSameImport()
+    {
+        var other = Channel("m3u_other");
+        var secondViewer = Guid.NewGuid();
+        using var service = Service(viewer => viewer == _viewer ? [_m3u] : viewer == secondViewer ? [other] : [_m3u, other],
+            configuredTuners: [
+                new() { Id = "first", Type = "m3u", Url = "https://news.example/channels.m3u" },
+                new() { Id = "second", Type = "m3u", Url = "https://other.example/channels.m3u" },
+            ]);
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(1));
+        Assert.Single((await service.GetAsync(_viewer, default)).Groups);
+        Assert.Single((await service.GetAsync(secondViewer, default)).Groups);
+        WriteCache("Sports", 6);
+
+        var result = await service.GetAsync(Guid.NewGuid(), default);
+
+        Assert.False(result.Partial);
+        Assert.Equal("News", Assert.Single(result.Groups[_m3u.Id.ToString("N")]));
+        Assert.Equal("Movies", Assert.Single(result.Groups[other.Id.ToString("N")]));
+    }
+
+    [Fact]
     public async Task IdleWorkerRequiresANewResultEvenWithoutACompletionEvent()
     {
         BaseItem[] visible = [_native];

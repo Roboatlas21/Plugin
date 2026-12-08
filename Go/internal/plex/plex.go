@@ -114,11 +114,13 @@ func New(cfg Config) (*Companion, error) {
 	return c, nil
 }
 
+const plexGuideHost = "epg.provider.plex.tv"
+
 // LiveTvFreeGroups supplies the admin picker with the same Plex Cloud genre
 // labels Moonfin uses, without making its browser call Plex across origins.
 func (c *Companion) LiveTvFreeGroups(ctx context.Context, token string) ([]string, error) {
 	get := func(path string, target any) error {
-		status, body, err := c.get(ctx, "https://epg.provider.plex.tv"+path, token,
+		status, body, err := c.get(ctx, "https://"+plexGuideHost+path, token,
 			map[string]string{"X-Plex-Provider-Version": "7.2"})
 		if err != nil {
 			return err
@@ -556,7 +558,20 @@ func (c *Companion) do(ctx context.Context, method, rawURL, token string, header
 	if token != "" {
 		req.Header.Set("X-Plex-Token", token)
 	}
-	resp, err := c.http.Do(req)
+	client := c.http
+	if req.URL.Scheme == "https" && req.URL.Host == plexGuideHost {
+		guideClient := *client
+		guideClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 || next.URL.Scheme != "https" || next.URL.User != nil ||
+				!strings.EqualFold(next.URL.Hostname(), plexGuideHost) ||
+				(next.URL.Port() != "" && next.URL.Port() != "443") {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+		client = &guideClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}

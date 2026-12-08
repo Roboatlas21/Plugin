@@ -2958,9 +2958,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             host.textContent = 'Shared pins are configured on the Global tab.';
             return;
         }
+        var focusedKey;
         var current = preserveSelection
             ? new Map(Array.from(host.querySelectorAll('input[data-guide-filter]'), function(input) {
-                return [input.getAttribute('data-guide-filter'), input.checked];
+                var key = input.getAttribute('data-guide-filter');
+                if (input.ownerDocument && input.ownerDocument.activeElement === input) focusedKey = key;
+                return [key, input.checked];
             })) : null;
         var saved = Array.isArray(defaults.liveTvSavedFilters)
             ? defaults.liveTvSavedFilters.filter(function(key) { return typeof key === 'string'; })
@@ -2980,6 +2983,12 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             '<div style="font-weight:600;padding:8px 3px 5px;">Channel Groups</div>' +
             names.map(function(name) { return checkbox('group:' + name, name); }).join('') +
             (defaultGuideGroupsMessage || (names.length ? '' : 'No channel tags available.'));
+        if (focusedKey) {
+            var focused = Array.from(host.querySelectorAll('input[data-guide-filter]')).find(function(input) {
+                return !input.disabled && input.getAttribute('data-guide-filter') === focusedKey;
+            });
+            if (focused) focused.focus({preventScroll: true});
+        }
     }
 
     function discoverDefaultGuideGroups(view, visit) {
@@ -3442,6 +3451,11 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             visit: visit, profile: { liveTvSavedFilters: (defaultsState.profiles.global || {}).liveTvSavedFilters },
             base: defaultsState.guidePinBase, changedPins: new Set()
         };
+        var queue = defaultsState.pendingSaves || (defaultsState.pendingSaves = []);
+        var previous = queue[queue.length - 1];
+        if (previous && previous.visit === visit) edit.base = previous.profile.liveTvSavedFilters;
+        // Record the submitted differences even if reading the configuration fails.
+        withGuidePinEdits(edit.profile, edit.base, null, edit.changedPins);
         var fields = {};
         function checkVisit() {
             if (visit !== guideGroupsVisit) throw new Error('Settings page changed before the save finished. Please save again.');
@@ -3456,8 +3470,6 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
             });
             return config;
         });
-        var queue = defaultsState.pendingSaves || (defaultsState.pendingSaves = []);
-        var previous = queue[queue.length - 1];
         queue.push(edit);
         function save(results) {
             checkVisit();

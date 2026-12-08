@@ -52,4 +52,32 @@ public class ChannelGroupTests
         }
         Assert.Empty(known);
     }
+
+    [Fact]
+    public void APartialSourceCannotResolveAnUntrackedConflictAfterHistoryFills()
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changed = new ChannelGroupSnapshot(["first", "second"]);
+        foreach (var id in new[] { "first", "second" })
+        {
+            changed.Add(0, "A", id, ["Sports"]);
+            changed.Add(0, "B", id, ["News"]);
+        }
+        var exceededBudget = changed.UpdateConflicts(known, limit: 1);
+        Assert.True(exceededBudget);
+        Assert.Single(known);
+
+        var channel = ("visible", Assert.Single(new[] { "first", "second" }.Except(known)));
+        foreach (var missingTuner in new[] { true, false })
+        {
+            var snapshot = new ChannelGroupSnapshot([channel.Item2]) { MissingTuner = missingTuner };
+            snapshot.Add(0, "B", channel.Item2, ["News"]);
+            snapshot.UpdateConflicts(known, exceededBudget, limit: 1);
+            var result = new ChannelGroupResult();
+            snapshot.AddVisibleChannelsTo(result, [channel]);
+            Assert.Equal(missingTuner, result.Partial);
+            if (missingTuner) Assert.Empty(result.Groups);
+            else Assert.Equal(["News"], result.Groups["visible"]);
+        }
+    }
 }

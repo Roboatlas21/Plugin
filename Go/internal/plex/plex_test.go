@@ -37,6 +37,36 @@ func TestAdminGroupsMatchPlayablePlexFreeTvGenres(t *testing.T) {
 	}
 }
 
+type guideRedirectTransport struct {
+	location string
+	calls    []string
+}
+
+func (rt *guideRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.calls = append(rt.calls, req.URL.Host)
+	if len(rt.calls) == 1 {
+		return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {rt.location}}, Body: http.NoBody}, nil
+	}
+	return guideRoundTripper{}.RoundTrip(req)
+}
+
+func TestGuideGroupsOnlyFollowRedirectsWithinThePlexHttpsOrigin(t *testing.T) {
+	for _, location := range []string{"https://example.test/guide", "http://epg.provider.plex.tv/guide", "https://epg.provider.plex.tv:444/guide"} {
+		t.Run(location, func(t *testing.T) {
+			rt := &guideRedirectTransport{location: location}
+			c := &Companion{http: &http.Client{Transport: rt}}
+			if _, err := c.LiveTvFreeGroups(t.Context(), "owner"); err == nil || len(rt.calls) != 1 {
+				t.Fatalf("expected the redirect to stop at the Plex origin, got calls %v and error %v", rt.calls, err)
+			}
+		})
+	}
+	rt := &guideRedirectTransport{location: "/guide"}
+	c := &Companion{http: &http.Client{Transport: rt}}
+	if groups, err := c.LiveTvFreeGroups(t.Context(), "owner"); err != nil || len(groups) == 0 || len(rt.calls) != 3 {
+		t.Fatalf("same-origin guide redirect must work, got groups %v, calls %v and error %v", groups, rt.calls, err)
+	}
+}
+
 // fakePlex stands in for a Plex server and plex.tv. "owner" owns the server,
 // "member" and "managed" are Home members whose server tokens plex.tv doesn't
 // know, and anything else is refused.

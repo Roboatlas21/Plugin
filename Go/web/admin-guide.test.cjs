@@ -141,6 +141,32 @@ function checked(html, key) {
     return tag.includes(' checked');
 }
 
+test('discovery keeps keyboard focus on the same guide shortcut', async () => {
+    const ui = picker('Jellyfin', [], [['News']]);
+    const emby = vm.createContext({
+        defaultsState: { active: 'global' }, defaultGuideCategories: [['movies', 'Movies']],
+        availableDefaultGuideGroups: ['News'], defaultGuideGroupsMessage: '', esc: value => value,
+    });
+    vm.runInContext(pageFunction(embyPage, 'renderDefaultGuideGroups'), emby);
+    const renderEmby = root => emby.renderDefaultGuideGroups({ querySelector: () => root }, {}, true);
+    for (const [root, render] of [[ui.root, ui.reload], [{}, renderEmby]]) {
+        const browserDocument = {};
+        const original = { getAttribute: () => 'category:movies', checked: true, ownerDocument: browserDocument };
+        const replacement = { getAttribute: () => 'category:movies', focus() { browserDocument.activeElement = this; } };
+        browserDocument.activeElement = original;
+        let rendered = false;
+        let html = '';
+        root.querySelectorAll = () => [rendered ? replacement : original];
+        Object.defineProperty(root, 'innerHTML', {
+            get: () => html,
+            set(value) { html = value; rendered = true; },
+        });
+        await render(root);
+        assert.equal(browserDocument.activeElement, replacement);
+        assert.equal(checked(html, 'category:movies'), true);
+    }
+});
+
 test('Plex guide picker uses provider groups and keeps edits; failure and Silo remain safe', async () => {
     const atLimit = 'group:' + 'é'.repeat(509);
     const tooLong = atLimit + 'x';
@@ -325,7 +351,7 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
         const emby = host === 'Emby';
         const state = { active: 'global', profiles: {}, guideGroups: {}, guidePinBase: ['group:News'] };
         let pins = ['group:Sports'], displayed, writes = [], ack, failRead = false, rejectWrite = false, visit = 0;
-        let libraryIds, romm = '', address = '', reads = 0, failOnRead;
+        let libraryIds, romm = '', address = '', reads = 0, failOnRead, pendingRead;
         const edit = (...values) => { state.profiles.global = { liveTvSavedFilters: values }; };
         const leave = () => { visit++; state.guideGroups = {}; };
         const form = {
@@ -339,6 +365,11 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
         const api = {
             async getPluginConfiguration() {
                 const read = ++reads;
+                if (pendingRead) {
+                    const gate = pendingRead;
+                    pendingRead = undefined;
+                    await gate.promise;
+                }
                 if (failRead || read === failOnRead) throw Error('read failed');
                 const latest = !emby && read === 1 ? ['group:Old'] : pins;
                 return { GameLibraryIds: ['arcade'], DefaultUserSettings: { [emby ? 'LiveTvSavedFilters' : 'liveTvSavedFilters']: latest } };
@@ -425,6 +456,18 @@ for (const host of ['Jellyfin/Go', 'Emby']) {
         edit('group:Movies');
         await save();
         expectPins('group:Weather', 'group:Movies');
+
+        state.guidePinBase = pins = ['group:News'];
+        const readGate = pendingRead = deferred();
+        edit();
+        const failedUnpin = assert.rejects(save(), /read failed/);
+        edit('group:News');
+        const repin = save();
+        pins = []; // A separate tab removed the pin while the two saves were queued.
+        readGate.reject(Error('read failed'));
+        await failedUnpin;
+        await repin;
+        expectPins('group:News');
 
         if (!emby) {
             const active = await delaySave();

@@ -268,10 +268,10 @@ func NormalizeStoredSavedFilters(env M) {
 // An explicit admin Merge restores managed pins without making them personal.
 func MergeAdminSavedFilters(env M, raw any) {
 	selected, ok := pinnedStrings(raw)
-	excluded, exists := pinnedStrings(env["liveTvSavedFilterExclusions"])
-	if !ok || !exists {
+	if !ok || env["liveTvSavedFilterExclusions"] == nil {
 		return
 	}
+	excluded := validGuidePins(env["liveTvSavedFilterExclusions"])
 	env["liveTvSavedFilterExclusions"] = slices.DeleteFunc(excluded, func(pin any) bool {
 		return slices.Contains(selected, pin)
 	})
@@ -331,7 +331,7 @@ func adminPinSet(list []any) map[string]struct{} {
 // EffectiveSavedFilters resolves current admin defaults and each user's customizations.
 func EffectiveSavedFilters(env M, defaults any) []any {
 	pins := AdminSavedFilters(defaults)
-	excluded, _ := pinnedStrings(env["liveTvSavedFilterExclusions"])
+	excluded := validGuidePins(env["liveTvSavedFilterExclusions"])
 	pins = slices.DeleteFunc(pins, func(pin any) bool { return slices.Contains(excluded, pin) })
 	personal := savedGlobalFilters(env)
 	for _, pin := range personal {

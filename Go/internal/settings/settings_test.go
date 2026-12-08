@@ -167,3 +167,15 @@ func TestStoredGuidePinsContainOnlyTheViewersChoices(t *testing.T) {
 		t.Fatalf("guide pins = %v", got)
 	}
 }
+
+func TestMalformedGuideExclusionsKeepTheViewersValidChoices(t *testing.T) {
+	env := M{"liveTvSavedFilterExclusions": []any{"group:News", 42, "group:Sports"}}
+	defaults := []string{"group:News", "group:Sports", "group:Movies"}
+	if got := EffectiveSavedFilters(env, defaults); !reflect.DeepEqual(got, []any{"group:Movies"}) {
+		t.Fatalf("resolved groups = %v", got)
+	}
+	MergeAdminSavedFilters(env, []string{"group:Sports"})
+	if got := env["liveTvSavedFilterExclusions"]; !reflect.DeepEqual(got, []any{"group:News"}) {
+		t.Fatalf("stored exclusions = %v", got)
+	}
+}

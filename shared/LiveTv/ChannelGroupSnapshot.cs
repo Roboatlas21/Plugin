@@ -55,16 +55,32 @@ namespace Moonfin.LiveTv
             new Dictionary<string, (int, string?, string, HashSet<string>)>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _ambiguous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _reused = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public bool MissingTuner { get; set; }
 
         // Clear a conflict only when a complete read identifies the viewer's exact channel.
-        public void UpdateConflicts(HashSet<string> known)
+        public bool UpdateConflicts(HashSet<string> known, bool overflow = false, int limit = MaxSharedChannels)
         {
-            if (!MissingTuner)
-                known.RemoveWhere(id => _visibleIds.TryGetValue(id, out var visibleId) &&
-                    _channels.TryGetValue(id, out var source) && source.ExternalId == visibleId);
-            _ambiguous.UnionWith(known.Where(_visibleIds.Contains));
-            known.UnionWith(_ambiguous);
+            if (known.Count != 0)
+            {
+                foreach (var id in _visibleIds)
+                {
+                    if (!known.Contains(id)) continue;
+                    if (!MissingTuner && !_reused.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id)
+                        known.Remove(id);
+                    else
+                        _ambiguous.Add(id);
+                }
+            }
+            foreach (var id in _ambiguous)
+            {
+                if (known.Count < limit) known.Add(id);
+                else if (!known.Contains(id)) overflow = true;
+            }
+            // Once history was dropped, a partial source read cannot rule out an old conflict.
+            if (overflow && MissingTuner)
+                _ambiguous.UnionWith(_channels.Keys.Where(id => !_reused.Contains(id)));
+            return overflow;
         }
 
         public ChannelGroupSnapshot(IEnumerable<string> visibleIds) =>
@@ -76,14 +92,30 @@ namespace Moonfin.LiveTv
 
         public bool CanShare => ChannelCount <= MaxSharedChannels;
 
-        public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
+        public bool IncludesVisibleId(string? id) =>
+            !string.IsNullOrEmpty(id) && _visibleIds.Contains(id) && !_reused.Contains(id);
 
         public bool HasVerifiedGroups => _incompleteGroups.Count == 0 &&
             _visibleIds.All(id => !_ambiguous.Contains(id) && _channels.TryGetValue(id, out var source) && source.ExternalId == id);
 
+        public void ReuseVerifiedGroups(IEnumerable<ChannelGroupSnapshot> snapshots, HashSet<string> conflicts)
+        {
+            foreach (var id in _visibleIds)
+            {
+                if (conflicts.Contains(id)) continue;
+                foreach (var snapshot in snapshots)
+                {
+                    if (!snapshot._channels.TryGetValue(id, out var source) || source.ExternalId != id) continue;
+                    _channels.Add(id, source);
+                    _reused.Add(id);
+                    break;
+                }
+            }
+        }
+
         public void Add(int adapter, string? hostId, string? externalId, IEnumerable<string>? labels, bool incomplete = false)
         {
-            if (string.IsNullOrEmpty(externalId) || !_visibleIds.Contains(externalId) || _ambiguous.Contains(externalId)) return;
+            if (externalId == null || !IncludesVisibleId(externalId) || _ambiguous.Contains(externalId)) return;
             if (!_channels.TryGetValue(externalId, out var source))
             {
                 source = (adapter, hostId, externalId, new HashSet<string>(StringComparer.Ordinal));
@@ -143,6 +175,7 @@ namespace Moonfin.LiveTv
     {
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
         private readonly HashSet<string> _conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool _conflictHistoryOverflow;
         private readonly Queue<ChannelGroupSnapshot> _verifiedReads = new();
         private ChannelGroupSnapshot? _lastRead;
         private (long Generation, long CompletedAt)? _lastImport;
@@ -173,10 +206,15 @@ namespace Moonfin.LiveTv
                 if (_lastRead != null && _lastRead != previous && _lastImport == import && _lastRead.Covers(visibleIds))
                     return _lastRead;
                 var current = new ChannelGroupSnapshot(visibleIds);
+                if (reuseVerifiedImport && _verifiedReads.Count > 0)
+                {
+                    current.ReuseVerifiedGroups(_verifiedReads, _conflicts);
+                    if (current.HasVerifiedGroups) return current;
+                }
                 await read(current, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!importCurrent()) return new ChannelGroupSnapshot(visibleIds);
-                current.UpdateConflicts(_conflicts);
+                _conflictHistoryOverflow = current.UpdateConflicts(_conflicts, _conflictHistoryOverflow);
                 // Retain several known lineups without increasing the shared channel budget.
                 var currentVerified = reuseVerifiedImport && import is { CompletedAt: > 0 } && current.CanShare && current.HasVerifiedGroups;
                 if (currentVerified)

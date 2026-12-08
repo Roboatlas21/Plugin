@@ -447,9 +447,14 @@ func TestAdminGuidePinsRespectTheByteLimitAcrossConfigurationAndProfiles(t *test
 	saveConfig(t, s, config("liveTvSavedFilters", atLimit))
 	for _, key := range []string{"liveTvSavedFilters", "LiveTvSavedFilters"} {
 		got := postGuideSettings(t, s, adminMain, "/Moonfin/Admin/Configuration", config(key, tooLong), 400)
-		if !strings.Contains(fmt.Sprint(got["Error"]), tooLong) {
+		if !strings.Contains(fmt.Sprint(got["Error"]), "entry 1") {
 			t.Fatalf("invalid %s: %v", key, got)
 		}
+	}
+	huge := "group:" + strings.Repeat("x", 2<<20)
+	bounded := postGuideSettings(t, s, adminMain, "/Moonfin/Admin/Configuration", config("liveTvSavedFilters", huge), 400)
+	if message := fmt.Sprint(bounded["Error"]); len(message) > 2_048 || !strings.Contains(message, "1,024 bytes") {
+		t.Fatalf("expected a bounded shortcut error with the byte limit, got %d bytes", len(message))
 	}
 	assertResolvedGuidePins(t, s, other, nil, atLimit)
 	legacy := config("liveTvSavedFilters", tooLong)

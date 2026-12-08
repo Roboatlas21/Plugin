@@ -201,7 +201,7 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		valid := make([]any, 0, len(pins))
-		for _, pin := range pins {
+		for index, pin := range pins {
 			key, isString := pin.(string)
 			if isString && settings.ValidSavedFilter(key) {
 				valid = append(valid, key)
@@ -212,7 +212,7 @@ func (s *Server) handlePostConfiguration(w http.ResponseWriter, r *http.Request)
 					writeError(w, http.StatusBadRequest, "Expected guide shortcut keys to be strings.")
 					return
 				}
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut %q. Use a group or category key of up to 1,024 bytes.", key))
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("Invalid guide shortcut at entry %d. Use a group or category key of up to 1,024 bytes.", index+1))
 				return
 			}
 		}

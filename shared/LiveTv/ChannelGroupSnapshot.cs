@@ -160,7 +160,7 @@ namespace Moonfin.LiveTv
         private readonly ConcurrentDictionary<string, Guid?> _conflicts = new(StringComparer.OrdinalIgnoreCase);
         private bool _conflictHistoryOverflow;
 
-        // Partial responses must check conflict history without waiting for the reader gate.
+        // The snapshot worker checks conflict history before carrying forward saved memberships.
         public bool CanReusePreviousGroups(string externalId) =>
             !Volatile.Read(ref _conflictHistoryOverflow) && !_conflicts.ContainsKey(externalId);
 

@@ -40,17 +40,19 @@ public sealed class LiveTvChannelGroupsService(
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
         var lineup = GetVisibleChannelDtos(visible, options, userId);
         var settled = initial.Ready && _guideImport.State() == initial;
-        if (lineup.Count == 0 && !settled) return null;
+        if (lineup.Count == 0 && (!settled || !initial.Successful)) return null;
 
+        // The worker decides which memberships are safe to publish. Use the latest published
+        // snapshot for the whole join, even if a new one arrived during the lineup lookup.
+        saved = savedGroups.Current ?? saved;
         var result = new ChannelGroupResult { Partial = !settled || !initial.Successful || saved.CompletedAt != initial.CompletedAt };
         var visibleIds = lineup.Select(channel => channel.Id).ToHashSet();
         foreach (var channel in GroupCapableChannels(visible))
         {
             if (!visibleIds.Contains(channel.Id)) continue;
 
-            var reader = IsNativeXtreamChannel(channel.ExternalId) ? _xtreamReader : _m3uReader;
             var previous = saved.Find(channel.Id, channel.ExternalId, channel.Name);
-            if (previous is null || !reader.CanReusePreviousGroups(channel.ExternalId))
+            if (previous is null)
                 result.Partial = true;
             else if (previous.Groups.Length != 0)
                 result.Groups[channel.Id.ToString("N")] = previous.Groups;

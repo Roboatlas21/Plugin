@@ -8,6 +8,8 @@ namespace Moonfin.Server.Services;
 public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService groups, ITaskManager tasks,
     IHostApplicationLifetime lifetime, ILogger<LiveTvChannelGroupsSnapshotWorker> logger) : BackgroundService
 {
+    internal TimeSpan ReconcileInterval { get; init; } = TimeSpan.FromMinutes(1);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var refreshes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { SingleReader = true });
@@ -19,8 +21,14 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
                 refreshes.Writer.TryWrite(true);
         }
 
+        // Check for a missed completion event or a temporary error building the snapshot.
+        await using var reconcile = new Timer(_ => refreshes.Writer.TryWrite(true));
         tasks.TaskCompleted += OnTaskCompleted;
-        using var startup = lifetime.ApplicationStarted.Register(() => refreshes.Writer.TryWrite(true));
+        using var startup = lifetime.ApplicationStarted.Register(() =>
+        {
+            refreshes.Writer.TryWrite(true);
+            reconcile.Change(ReconcileInterval, ReconcileInterval);
+        });
         try
         {
             await foreach (var _ in refreshes.Reader.ReadAllAsync(stoppingToken))

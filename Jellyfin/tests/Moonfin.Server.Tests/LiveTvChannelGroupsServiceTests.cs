@@ -342,6 +342,79 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkerReconcilesARefreshWithoutACompletionEvent(bool failFirstLookup)
+    {
+        var attempts = 0;
+        var failLookup = false;
+        using var service = Service(userId =>
+        {
+            Assert.Equal(Guid.Empty, userId);
+            Interlocked.Increment(ref attempts);
+            if (Volatile.Read(ref failLookup))
+            {
+                Volatile.Write(ref failLookup, false);
+                throw new IOException("The lineup is temporarily unavailable");
+            }
+            return [_m3u];
+        });
+        using var started = new CancellationTokenSource();
+        var lifetime = RecordingHostProxy.Create<IHostApplicationLifetime>((method, _) => method.Name == "get_ApplicationStarted"
+            ? started.Token : CancellationToken.None);
+        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _tasks!, lifetime,
+            new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>()) { ReconcileInterval = TimeSpan.FromMilliseconds(20) };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        async Task WaitForSnapshotAsync(long completedAt)
+        {
+            while (_store!.Current?.CompletedAt != completedAt)
+                await Task.Delay(20, deadline.Token);
+        }
+
+        await worker.StartAsync(default);
+        try
+        {
+            started.Cancel();
+            await WaitForSnapshotAsync(_import.EndTimeUtc.Ticks);
+
+            _importState = TaskState.Running;
+            _import.StartTimeUtc = _import.EndTimeUtc;
+            _import.EndTimeUtc = _start.AddMinutes(10);
+            WriteCache("Sports", 6);
+            Volatile.Write(ref failLookup, failFirstLookup);
+            _importState = TaskState.Idle;
+
+            await WaitForSnapshotAsync(_import.EndTimeUtc.Ticks);
+            Assert.Equal(failFirstLookup ? 3 : 2, Volatile.Read(ref attempts));
+            Assert.Equal(["Sports"], _store!.Current!.Channels[_m3u.Id].Groups);
+        }
+        finally
+        {
+            await worker.StopAsync(default);
+        }
+    }
+
+    [Theory]
+    [InlineData(TaskCompletionStatus.Failed)]
+    [InlineData(TaskCompletionStatus.Cancelled)]
+    public async Task EmptyLineupAfterAnUnsuccessfulRefreshReturns503(TaskCompletionStatus status)
+    {
+        var hasChannels = true;
+        using var service = Service(_ => hasChannels ? [_m3u] : []);
+        await service.SaveRefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        _import.Status = status;
+        hasChannels = false;
+
+        var response = Assert.IsType<StatusCodeResult>(Controller(service).Get(default));
+        Assert.Equal(503, response.StatusCode);
+    }
+
     [Fact]
     public async Task StableEmptyLineupReturnsOk()
     {
@@ -368,6 +441,50 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         await service.SaveRefreshSnapshotAsync(default);
 
         AssertPartial(service.GetLineup(_viewer, default));
+    }
+
+    [Fact]
+    public async Task RequestUsesThePublishedGroupsAfterAConflictIsResolved()
+    {
+        var holdViewer = false;
+        var viewerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var limit = TimeSpan.FromSeconds(5);
+        using var service = Service(userId =>
+        {
+            if (userId == _viewer && holdViewer)
+            {
+                viewerEntered.TrySetResult();
+                Assert.True(resume.Wait(limit));
+            }
+            return [_m3u];
+        }, configuredTuners: SeparatePlaylists());
+        await service.SaveRefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        holdViewer = true;
+        var request = Task.Run(() => service.GetLineup(_viewer, default));
+        try
+        {
+            await viewerEntered.Task.WaitAsync(limit);
+            _import.StartTimeUtc = _import.EndTimeUtc;
+            _import.EndTimeUtc = _start.AddMinutes(10);
+            WriteCache("News", 6);
+            WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(6));
+            await service.SaveRefreshSnapshotAsync(default);
+
+            _import.StartTimeUtc = _import.EndTimeUtc;
+            _import.EndTimeUtc = _start.AddMinutes(15);
+            WriteCache("Sports", 11);
+            WriteHostCache("second", Channel("m3u_other"), "Movies", _start.AddMinutes(11));
+            await service.SaveRefreshSnapshotAsync(default);
+        }
+        finally
+        {
+            resume.Set();
+        }
+
+        AssertPartial(await request.WaitAsync(limit), (_m3u, "Sports"));
     }
 
     [Fact]

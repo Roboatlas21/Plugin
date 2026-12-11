@@ -267,6 +267,32 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task M3uAndXtreamReadsStartBeforeEitherFinishes()
+    {
+        var limit = TimeSpan.FromSeconds(10);
+        var m3uStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = Service(_ => [_m3u, _native], onReadM3u: () =>
+        {
+            m3uStarted.TrySetResult();
+            _started.Task.WaitAsync(limit).GetAwaiter().GetResult();
+        });
+
+        try
+        {
+            var request = service.GetAsync(_viewer, default);
+            await Task.WhenAll(m3uStarted.Task, _started.Task).WaitAsync(limit);
+            _pending.SetResult(Stations("New"));
+
+            AssertComplete(await request.WaitAsync(limit), (_m3u, "News"), (_native, "New"));
+        }
+        finally
+        {
+            _started.TrySetResult();
+            _pending.TrySetResult([]);
+        }
+    }
+
+    [Fact]
     public async Task StalledM3uReadTimesOutForViewersAndWarmsTheCache()
     {
         var limit = TimeSpan.FromSeconds(10);

@@ -52,23 +52,22 @@ public sealed class LiveTvChannelGroupsService(
             }
         }
 
-        async Task AddGroupsAsync(ChannelGroupReader reader, IEnumerable<(string ClientId, string ExternalId)> channels,
+        async Task<ChannelGroupSnapshot?> ReadGroupsAsync(ChannelGroupReader reader, IEnumerable<(string ClientId, string ExternalId)> channels,
             Func<ChannelGroupSnapshot, CancellationToken, Task> read, bool reuseVerifiedImport = false,
             CancellationToken? sourceCompletionToken = null)
         {
-            if (!channels.Any()) return;
+            if (!channels.Any()) return null;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(GuideSourceWait);
             var sourceRead = reader.GetAsync(channels.Select(c => c.ExternalId), import, ImportCurrent, read,
                 deadline.Token, reuseVerifiedImport, sourceCompletionToken);
             try
             {
-                var snapshot = await sourceRead.WaitAsync(deadline.Token);
-                snapshot.AddVisibleChannelsTo(result, channels);
+                return await sourceRead.WaitAsync(deadline.Token);
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
             {
-                MarkUnavailable(result, channels);
+                return null;
             }
             finally
             {
@@ -82,13 +81,26 @@ public sealed class LiveTvChannelGroupsService(
             }
         }
 
+        void ApplyGroups(ChannelGroupSnapshot? snapshot, IEnumerable<(string ClientId, string ExternalId)> channels)
+        {
+            if (snapshot is null) MarkUnavailable(result, channels);
+            else snapshot.AddVisibleChannelsTo(result, channels);
+        }
+
+        var m3uChannels = channelsByXtream[false];
+        var xtreamChannels = channelsByXtream[true];
         // Cache opens and JSON deserialization can block synchronously. Keep the
         // reader gate until completion so a slow import-current read can warm the cache.
-        await AddGroupsAsync(_m3uReader, channelsByXtream[false],
+        var m3uRead = ReadGroupsAsync(_m3uReader, m3uChannels,
             (snapshot, sourceToken) => Task.Run(() => ReadM3uAsync(snapshot, sourceToken), sourceToken),
             reuseVerifiedImport: true, sourceCompletionToken: lifetime.ApplicationStopping);
-        await AddGroupsAsync(_xtreamReader, channelsByXtream[true],
+        var xtreamRead = ReadGroupsAsync(_xtreamReader, xtreamChannels,
             (snapshot, sourceToken) => ReadXtreamAsync(snapshot, ImportCurrent, sourceToken));
+        await Task.WhenAll(m3uRead, xtreamRead);
+
+        // The reads can run concurrently, but only this request updates the response.
+        ApplyGroups(await m3uRead, m3uChannels);
+        ApplyGroups(await xtreamRead, xtreamChannels);
         if (ImportCurrent())
         {
             result.SetChannels(GetVisibleChannelDtos(visible, options, viewer));

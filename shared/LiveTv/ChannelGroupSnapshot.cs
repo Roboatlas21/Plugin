@@ -12,8 +12,10 @@ namespace Moonfin.LiveTv
     internal sealed class ChannelGroupResult
     {
         private List<string>? _ambiguousChannelIds;
+        internal bool PartialRequest { get; init; }
+
         [JsonPropertyName("supported")] public bool Supported { get; private set; }
-        [JsonPropertyName("partial")] public bool Partial => UnresolvedChannelIds is { Count: > 0 } ||
+        [JsonPropertyName("partial")] public bool Partial => PartialRequest || UnresolvedChannelIds is { Count: > 0 } ||
             _ambiguousChannelIds is { Count: > 0 };
         [JsonIgnore]
         public Dictionary<string, string[]> Groups { get; } = new Dictionary<string, string[]>(StringComparer.Ordinal);
@@ -138,6 +140,9 @@ namespace Moonfin.LiveTv
                 (MissingTuner || !HasExactGroups(id)));
 
         private bool IsVerified(string id) => !IsAmbiguous(id) && HasExactGroups(id);
+
+        internal string[]? GetVerifiedGroups(string id) =>
+            IsVerified(id) ? _channels[id].Groups.OrderBy(group => group, StringComparer.Ordinal).ToArray() : null;
 
         public void RetainVerifiedGroups(Dictionary<string, Source> verified, Queue<string> retainedOrder)
         {

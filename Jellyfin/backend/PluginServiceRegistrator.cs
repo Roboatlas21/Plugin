@@ -1,4 +1,5 @@
 using Jellyfin.Data.Events.Users;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
@@ -26,6 +27,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
         serviceCollection.AddSingleton<LiveTvChannelGroupsService>();
+        serviceCollection.AddSingleton(provider => new LiveTvChannelGroupStore(
+            Path.Combine(provider.GetRequiredService<IApplicationPaths>().PluginConfigurationsPath, "Moonfin", "guide-channel-groups.json"),
+            provider.GetRequiredService<ILogger<LiveTvChannelGroupStore>>()));
+        serviceCollection.AddHostedService<LiveTvChannelGroupsSnapshotWorker>();
         serviceCollection.AddSingleton<MoonfinSettingsService>();
         serviceCollection.AddSingleton<IUserDirectory, UserDirectory>();
         serviceCollection.AddSingleton<DefaultHiddenLibraries>();

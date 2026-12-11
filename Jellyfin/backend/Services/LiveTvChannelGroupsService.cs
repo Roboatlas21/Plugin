@@ -209,6 +209,8 @@ public sealed class LiveTvChannelGroupsService(
     private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, TaskResult? import, CancellationToken token)
     {
         if (string.IsNullOrEmpty(host.Id) || Path.GetFileName(host.Id) != host.Id) return null;
+        // Prefer Jellyfin's native channel groups once available and keep this cache as a fallback.
+        // https://github.com/jellyfin/jellyfin/pull/18770
         var path = Path.Combine(config.ApplicationPaths.CachePath, host.Id + "_channels");
         try
         {

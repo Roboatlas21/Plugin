@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using Jellyfin.Data.Entities;
 using MediaBrowser.Controller;
@@ -10,8 +11,11 @@ using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.LiveTv;
 using MediaBrowser.Model.Querying;
 using MediaBrowser.Model.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
 using Moonfin.LiveTv;
+using Moonfin.Server.Api;
 using Moonfin.Server.Services;
 using Xunit;
 
@@ -36,14 +40,16 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         new() { Id = hostId, Type = "m3u", Url = $"https://{domain}/channels.m3u" };
     private static TunerHostInfo[] SeparatePlaylists() => [Playlist("first", "news.example"), Playlist("second", "other.example")];
 
-    private static void AssertComplete(ChannelGroupResult result, params (LiveTvChannel Channel, string Group)[] expected)
+    private static void AssertComplete(ChannelGroupResult? result, params (LiveTvChannel Channel, string Group)[] expected)
     {
+        Assert.NotNull(result);
         Assert.False(result.Partial);
         AssertGroups(result, expected);
     }
 
-    private static void AssertPartial(ChannelGroupResult result, LiveTvChannel unresolved, params (LiveTvChannel Channel, string Group)[] expected)
+    private static void AssertPartial(ChannelGroupResult? result, LiveTvChannel unresolved, params (LiveTvChannel Channel, string Group)[] expected)
     {
+        Assert.NotNull(result);
         Assert.True(result.Partial);
         Assert.Equal(unresolved.Id.ToString("N"), Assert.Single(result.UnresolvedChannelIds!));
         AssertGroups(result, expected);
@@ -122,6 +128,15 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             }));
     }
 
+    private LiveTvChannelGroupsController Controller(LiveTvChannelGroupsService service)
+    {
+        var viewer = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", _viewer.ToString())], "test"));
+        return new LiveTvChannelGroupsController(service)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = viewer } },
+        };
+    }
+
     [Fact]
     public async Task GuideMetadataUsesOnlyTheReturnedChannels()
     {
@@ -129,6 +144,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         using var service = Service(_ => [_m3u, hidden], includeInDtos: item => item.Id == _m3u.Id);
 
         var result = await service.GetAsync(_viewer, default);
+        Assert.NotNull(result);
         var response = JsonSerializer.SerializeToElement(result);
 
         Assert.False(result.Partial);
@@ -159,6 +175,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
 
         var result = await service.GetAsync(_viewer, default);
 
+        Assert.NotNull(result);
         Assert.False(result.Partial);
         Assert.Equal(channelCount, result.Channels.Length);
         Assert.Equal(channelCount, result.Groups.Count);
@@ -166,9 +183,9 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    public async Task RefreshWhileBuildingDtosDiscardsSupersededLineups(int refreshes)
+    [InlineData(1, StatusCodes.Status200OK)]
+    [InlineData(3, StatusCodes.Status503ServiceUnavailable)]
+    public async Task RefreshWhileBuildingDtosDiscardsSupersededLineups(int refreshes, int expectedStatusCode)
     {
         var intermediate = Channel("xtream_99");
         var final = Channel("xtream_100");
@@ -181,18 +198,32 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             _import.EndTimeUtc = _start.AddMinutes(5 * (dtoPasses + 1));
         });
 
-        var result = await service.GetAsync(_viewer, default);
+        var response = await Controller(service).Get(default);
 
-        Assert.True(result.Partial);
         Assert.Equal(Math.Min(refreshes + 1, 3), dtoPasses);
-        if (refreshes == 3)
+        if (expectedStatusCode == StatusCodes.Status503ServiceUnavailable)
         {
-            Assert.Empty(result.Channels);
-            Assert.False(result.Supported);
+            Assert.Equal(expectedStatusCode, Assert.IsType<StatusCodeResult>(response).StatusCode);
             return;
         }
-        var channel = AssertUnresolvedChannelDto(result, refreshes == 1 ? intermediate : final);
+
+        var ok = Assert.IsType<OkObjectResult>(response);
+        Assert.Equal(expectedStatusCode, ok.StatusCode);
+        var result = Assert.IsType<ChannelGroupResult>(ok.Value);
+        Assert.True(result.Partial);
+        var channel = AssertUnresolvedChannelDto(result, intermediate);
         Assert.Empty(channel.GetProperty("groups").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task StableEmptyLineupReturnsOk()
+    {
+        using var service = Service(_ => []);
+
+        var response = Assert.IsType<OkObjectResult>(await Controller(service).Get(default));
+        var result = Assert.IsType<ChannelGroupResult>(response.Value);
+        Assert.Empty(result.Channels);
+        Assert.False(result.Partial);
     }
 
     [Fact]
@@ -212,6 +243,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         refresh = true;
         var result = await service.GetAsync(_viewer, default);
 
+        Assert.NotNull(result);
         AssertPartial(result, missing);
         Assert.Equal(2, result.Channels.Length);
     }
@@ -278,7 +310,9 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         var second = service.GetAsync(_viewer, default);
         var m3u = _m3u.Id.ToString("N");
         var native = _native.Id.ToString("N");
-        Assert.Equal("News", Assert.Single((await service.GetAsync(Guid.NewGuid(), default).WaitAsync(limit)).Groups[m3u]));
+        var otherViewer = await service.GetAsync(Guid.NewGuid(), default).WaitAsync(limit);
+        Assert.NotNull(otherViewer);
+        Assert.Equal("News", Assert.Single(otherViewer.Groups[m3u]));
         foreach (var result in await Task.WhenAll(first, second).WaitAsync(limit))
             AssertPartial(result, _native, (_m3u, "News"));
         Assert.Equal(1, _calls);
@@ -286,6 +320,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         _pending.SetResult(Stations("Old"));
         var recovered = await service.GetAsync(_viewer, default).WaitAsync(limit);
         Assert.Equal(2, _calls);
+        Assert.NotNull(recovered);
         Assert.False(recovered.Partial);
         Assert.Equal("New", Assert.Single(recovered.Groups[native]));
     }

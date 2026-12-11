@@ -29,7 +29,7 @@ public sealed class LiveTvChannelGroupsService(
     private static readonly TimeSpan GuideSourceWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan XtreamProviderWait = TimeSpan.FromSeconds(30);
 
-    internal async Task<ChannelGroupResult> GetAsync(Guid userId, CancellationToken token)
+    internal async Task<ChannelGroupResult?> GetAsync(Guid userId, CancellationToken token)
     {
         var initial = _guideImport.State();
         (long Generation, long CompletedAt)? import = initial.Ready ? (initial.Generation, initial.CompletedAt) : null;
@@ -108,7 +108,8 @@ public sealed class LiveTvChannelGroupsService(
                 continue;
             if (_guideImport.State() == before) return refreshed;
         }
-        return new ChannelGroupResult { PartialRequest = true };
+        // The retries could not confirm a stable lineup. The client can fall back to Jellyfin's channel list.
+        return null;
     }
 
     // Jellyfin lists its built-in tuners under the service name "Emby".

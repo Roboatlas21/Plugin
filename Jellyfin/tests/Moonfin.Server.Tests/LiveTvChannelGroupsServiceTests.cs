@@ -30,6 +30,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private readonly TaskCompletionSource<List<ChannelInfo>> _pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly DateTime _start = DateTime.UtcNow.AddHours(-1);
     private readonly TaskResult _import = new() { Status = TaskCompletionStatus.Completed };
+    private TaskState _importState = TaskState.Idle;
     private int _calls;
     private bool _tunerReady;
 
@@ -62,15 +63,6 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             Assert.Equal(group, Assert.Single(result.Groups[channel.Id.ToString("N")]));
     }
 
-    private static JsonElement AssertUnresolvedChannelDto(ChannelGroupResult result, LiveTvChannel expected)
-    {
-        var id = expected.Id.ToString("N");
-        var row = JsonSerializer.SerializeToElement(Assert.Single(result.Channels));
-        Assert.Equal(id, row.GetProperty("Id").GetString());
-        Assert.Equal(id, Assert.Single(result.UnresolvedChannelIds!));
-        return row;
-    }
-
     private void WriteCache(string group, int minute) => WriteCache(group, _start.AddMinutes(minute));
     private void WriteCache(string group, DateTime writtenAt) => WriteHostCache("first", _m3u, group, writtenAt);
     private void WriteHostCache(string hostId, LiveTvChannel channel, string group, DateTime writtenAt)
@@ -94,7 +86,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         }
         var task = RecordingHostProxy.Create<IScheduledTask>((_, _) => "RefreshGuide");
         var worker = RecordingHostProxy.Create<IScheduledTaskWorker>((m, _) => m.Name switch {
-            "get_ScheduledTask" => task, "get_State" => TaskState.Idle,
+            "get_ScheduledTask" => task, "get_State" => _importState,
             "get_LastExecutionResult" => _import,
             _ => throw new NotSupportedException(m.Name)
         });
@@ -183,36 +175,47 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1, StatusCodes.Status200OK)]
-    [InlineData(3, StatusCodes.Status503ServiceUnavailable)]
-    public async Task RefreshWhileBuildingDtosDiscardsSupersededLineups(int refreshes, int expectedStatusCode)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefreshDuringRequestReturns503AfterOneLineupLookup(bool refreshDuringLineupLookup)
     {
-        var intermediate = Channel("xtream_99");
-        var final = Channel("xtream_100");
+        var replacement = Channel("m3u_replacement");
         BaseItem[] visible = [_m3u];
-        var dtoPasses = 0;
-        using var service = Service(_ => visible, onBuildDtos: () =>
+        var lineupLookups = 0;
+        var dtoBuilds = 0;
+        void Refresh()
         {
-            if (++dtoPasses > refreshes) return;
-            visible = dtoPasses == 1 ? [intermediate] : [final];
-            _import.EndTimeUtc = _start.AddMinutes(5 * (dtoPasses + 1));
+            visible = [replacement];
+            _import.EndTimeUtc = _start.AddMinutes(6);
+        }
+        using var service = Service(_ =>
+        {
+            lineupLookups++;
+            var channels = visible;
+            if (refreshDuringLineupLookup) Refresh();
+            return channels;
+        }, onBuildDtos: () =>
+        {
+            dtoBuilds++;
+            if (!refreshDuringLineupLookup) Refresh();
         });
 
-        var response = await Controller(service).Get(default);
+        var response = Assert.IsType<StatusCodeResult>(await Controller(service).Get(default));
 
-        Assert.Equal(Math.Min(refreshes + 1, 3), dtoPasses);
-        if (expectedStatusCode == StatusCodes.Status503ServiceUnavailable)
-        {
-            Assert.Equal(expectedStatusCode, Assert.IsType<StatusCodeResult>(response).StatusCode);
-            return;
-        }
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
+        Assert.Equal(1, lineupLookups);
+        Assert.Equal(refreshDuringLineupLookup ? 0 : 1, dtoBuilds);
+    }
 
-        var ok = Assert.IsType<OkObjectResult>(response);
-        Assert.Equal(expectedStatusCode, ok.StatusCode);
-        var result = Assert.IsType<ChannelGroupResult>(ok.Value);
-        Assert.True(result.Partial);
-        var channel = AssertUnresolvedChannelDto(result, intermediate);
-        Assert.Empty(channel.GetProperty("groups").EnumerateArray());
+    [Fact]
+    public async Task ActiveRefreshReturns503WithoutLookingUpLineup()
+    {
+        _importState = TaskState.Running;
+        using var service = Service(_ => throw new InvalidOperationException("The lineup is still being refreshed"));
+
+        var response = Assert.IsType<StatusCodeResult>(await Controller(service).Get(default));
+
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
     }
 
     [Fact]
@@ -227,7 +230,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task RefreshDoesNotOfferPreviousGroupsForAKnownConflict()
+    public async Task KnownConflictsStillWithholdPreviousGroupsAfterRefresh()
     {
         var missing = Channel("m3u_missing");
         var refresh = false;
@@ -241,6 +244,9 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         AssertPartial(await service.GetAsync(_viewer, default), missing);
 
         refresh = true;
+        var response = Assert.IsType<StatusCodeResult>(await Controller(service).Get(default));
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
+
         var result = await service.GetAsync(_viewer, default);
 
         Assert.NotNull(result);

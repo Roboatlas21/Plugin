@@ -12,11 +12,9 @@ namespace Moonfin.LiveTv
     internal sealed class ChannelGroupResult
     {
         private List<string>? _ambiguousChannelIds;
-        internal bool PartialRequest { get; init; }
-
         [JsonPropertyName("supported")] public bool Supported { get; private set; }
-        [JsonPropertyName("partial")] public bool Partial => PartialRequest ||
-            UnresolvedChannelIds is { Count: > 0 } || _ambiguousChannelIds is { Count: > 0 };
+        [JsonPropertyName("partial")] public bool Partial => UnresolvedChannelIds is { Count: > 0 } ||
+            _ambiguousChannelIds is { Count: > 0 };
         [JsonIgnore]
         public Dictionary<string, string[]> Groups { get; } = new Dictionary<string, string[]>(StringComparer.Ordinal);
         [JsonPropertyName("channels")] public object[] Channels { get; private set; } = Array.Empty<object>();

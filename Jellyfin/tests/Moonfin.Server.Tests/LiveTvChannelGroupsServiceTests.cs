@@ -14,6 +14,7 @@ using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Moonfin.LiveTv;
 using Moonfin.Server.Api;
 using Moonfin.Server.Services;
@@ -78,7 +79,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels, bool hasImport = true, Action? onBuildDtos = null,
-        Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null)
+        Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
+        ILogger<LiveTvChannelGroupsService>? logger = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -122,7 +124,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             }),
             RecordingHostProxy.Create<IUserManager>((_, _) => new User("viewer", "auth", "reset")),
             _tasks,
-            new NoOpLogger<LiveTvChannelGroupsService>(), RecordingHostProxy.Create<IHostApplicationLifetime>((_, _) => CancellationToken.None),
+            logger ?? new NoOpLogger<LiveTvChannelGroupsService>(),
+            RecordingHostProxy.Create<IHostApplicationLifetime>((_, _) => CancellationToken.None),
             RecordingHostProxy.Create<IDtoService>((_, args) =>
             {
                 onBuildDtos?.Invoke();
@@ -398,6 +401,38 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
         AssertPartial(await service.GetAsync(_viewer, default), other, (_m3u, "Sports"));
+    }
+
+    [Fact]
+    public async Task MissingOrInvalidM3uCachesWarnOncePerTuner()
+    {
+        var messages = new List<(LogLevel Level, string Message)>();
+        var logger = RecordingHostProxy.Create<ILogger<LiveTvChannelGroupsService>>((method, args) =>
+        {
+            if (method.Name == nameof(ILogger.Log))
+                messages.Add(((LogLevel)args![0]!, args[2]!.ToString()!));
+            return null;
+        });
+        using var service = Service(_ => [_m3u], configuredTuners: SeparatePlaylists(), logger: logger);
+        WriteCache("News", 6);
+        WriteHostCache("second", _m3u, "News", _start.AddMinutes(6));
+
+        AssertPartial(await service.GetAsync(_viewer, default), _m3u);
+        Assert.Empty(messages);
+
+        var invalid = Path.Combine(_cache.FullName, "first_channels");
+        await File.WriteAllTextAsync(invalid, "[");
+        File.SetLastWriteTimeUtc(invalid, _start.AddMinutes(1));
+        File.Delete(Path.Combine(_cache.FullName, "second_channels"));
+
+        AssertPartial(await service.GetAsync(_viewer, default), _m3u);
+        AssertPartial(await service.GetAsync(_viewer, default), _m3u);
+
+        var warnings = messages.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message);
+        Assert.Collection(warnings,
+            warning => Assert.Contains("tuner first because the cache file could not be parsed", warning),
+            warning => Assert.Contains("tuner second because the cache file is missing or inaccessible", warning));
+        Assert.Equal(2, messages.Count(entry => entry.Level == LogLevel.Debug));
     }
 
     [Fact]

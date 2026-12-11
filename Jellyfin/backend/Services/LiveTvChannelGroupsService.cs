@@ -26,6 +26,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
     private readonly GuideImportTracker _guideImport = new(tasks);
+    private readonly HashSet<string> _warnedM3uCacheFailures = new(StringComparer.Ordinal);
     private bool _refreshXtreamCache;
     private static readonly TimeSpan GuideSourceWait = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan XtreamProviderWait = TimeSpan.FromSeconds(30);
@@ -294,8 +295,15 @@ public sealed class LiveTvChannelGroupsService(
         var path = Path.Combine(config.ApplicationPaths.CachePath, host.Id + "_channels");
         try
         {
+            var cache = new FileInfo(path);
+            if (!cache.Exists)
+            {
+                LogM3uCacheFailure(host.Id, "the cache file is missing or inaccessible");
+                return null;
+            }
+
             // Other Jellyfin operations can rewrite the cache without importing the lineup.
-            var written = File.GetLastWriteTimeUtc(path);
+            var written = cache.LastWriteTimeUtc;
             if (import != null && (written < import.StartTimeUtc || written > import.EndTimeUtc)) return null;
             var bytes = await File.ReadAllBytesAsync(path, token);
             if (File.GetLastWriteTimeUtc(path) != written) return null;
@@ -303,9 +311,16 @@ public sealed class LiveTvChannelGroupsService(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            logger.LogDebug("Could not read the imported M3U lineup for tuner {HostId}", host.Id);
+            LogM3uCacheFailure(host.Id, ex is JsonException ? "the cache file could not be parsed" : "the cache file could not be read", ex);
             return null;
         }
+    }
+
+    private void LogM3uCacheFailure(string hostId, string reason, Exception? error = null)
+    {
+        // The M3U reader serializes cache reads, including those started by the background worker.
+        var level = _warnedM3uCacheFailures.Add(hostId) ? LogLevel.Warning : LogLevel.Debug;
+        logger.Log(level, error, "Could not load the imported M3U lineup for tuner {HostId} because {Reason}", hostId, reason);
     }
 
     private static ImportedM3uChannel[] ReadImportedChannels(ReadOnlySpan<byte> bytes)

@@ -1,4 +1,3 @@
-using MediaBrowser.Model.Dto;
 using Moonfin.LiveTv;
 using Xunit;
 
@@ -6,24 +5,14 @@ namespace Moonfin.Tests;
 
 public class ChannelGroupTests
 {
-    private static ChannelGroupResult View(ChannelGroupSnapshot snapshot, params (string Id, string ExternalId)[] channels)
-    {
-        var result = new ChannelGroupResult();
-        snapshot.AddVisibleChannelsTo(result, channels);
-        return result;
-    }
-
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    public void AChannelWithoutAnExternalIdIsUnresolved(string? externalId)
+    public void AChannelWithoutAnExternalIdHasNoVerifiedGroups(string? externalId)
     {
         var snapshot = new ChannelGroupSnapshot(Array.Empty<string>());
-        var result = View(snapshot, ("viewer-channel", externalId!));
 
-        Assert.True(result.Partial);
-        Assert.Empty(result.Groups);
-        Assert.Equal(["viewer-channel"], result.UnresolvedChannelIds);
+        Assert.Null(snapshot.GetVerifiedGroups(externalId));
     }
 
     [Theory]
@@ -42,96 +31,83 @@ public class ChannelGroupTests
         var truncated = new ChannelGroupSnapshot([station]);
         truncated.Add("A", station, Enumerable.Range(0, 257).Select(i => $"Group {i}"));
         truncated.UpdateConflicts(known, overflow, limit: historyLimit);
-        var partial = View(truncated, ("visible", station));
-        Assert.True(partial.Partial);
-        Assert.Empty(partial.Groups);
+        Assert.Null(truncated.GetVerifiedGroups(station));
         Assert.Equal(historyLimit, known.Count);
 
         var complete = new ChannelGroupSnapshot([station]);
         complete.Add("A", station, ["News"]);
         complete.UpdateConflicts(known, overflow, limit: historyLimit);
-        var recovered = View(complete, ("visible", station));
-        Assert.False(recovered.Partial);
-        Assert.Equal(["News"], recovered.Groups["visible"]);
+        Assert.Equal(["News"], Assert.IsType<string[]>(complete.GetVerifiedGroups(station)));
         Assert.Empty(known);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TimedOutM3uReadRetainsGroupsOnlyForTheCurrentImport(bool importChanged)
+    [Fact]
+    public async Task AReadFromAnOutdatedRefreshDiscardsGroupsAndConflicts()
     {
         var reader = new ChannelGroupReader();
         var limit = TimeSpan.FromSeconds(5);
-        string[] visible = ["m3u_first", "m3u_second"];
+        const string station = "m3u_news";
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var viewer = new CancellationTokenSource();
         var current = true;
-        var reads = 0;
-        async Task Read(ChannelGroupSnapshot snapshot, CancellationToken token)
+        var read = reader.ReadAsync([station], () => current, async (snapshot, token) =>
         {
-            reads++;
-            snapshot.Add("first", visible[0], ["News"]);
-            entered.TrySetResult();
+            snapshot.Add("first", station, ["News"]);
+            snapshot.Add("second", station, ["Sports"]);
+            entered.SetResult();
             await release.Task.WaitAsync(token);
-            snapshot.Add("second", visible[1], ["Sports"]);
-        }
+        }, default);
 
-        var first = reader.GetAsync(visible, (1, 1), () => current, Read, viewer.Token,
-            reuseVerifiedImport: true, sourceCompletionToken: CancellationToken.None);
         try
         {
             await entered.Task.WaitAsync(limit);
-            viewer.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(viewer.Token));
-            Assert.False(first.IsCompleted);
-            current = !importChanged;
+            current = false;
         }
         finally
         {
             release.TrySetResult();
         }
 
-        var completed = await first.WaitAsync(limit);
-        Assert.Equal(!importChanged, completed.HasVerifiedGroups);
-        var next = await reader.GetAsync(visible, importChanged ? (2, 2) : (1, 1), () => true, Read,
-            default, reuseVerifiedImport: true, sourceCompletionToken: CancellationToken.None).WaitAsync(limit);
-        var result = View(next, ("first", visible[0]), ("second", visible[1]));
-        Assert.False(result.Partial);
-        Assert.Equal(["News"], result.Groups["first"]);
-        Assert.Equal(["Sports"], result.Groups["second"]);
-        Assert.Equal(importChanged ? 2 : 1, reads);
+        Assert.Null(await read.WaitAsync(limit));
+        Assert.True(reader.CanReusePreviousGroups(station));
     }
 
     [Fact]
-    public async Task WaitingViewersCanShareALargePartialReadWithoutPreventingARetry()
+    public async Task ACancelledTunerReadKeepsTheNextRefreshFromStartingUntilItFinishes()
     {
         var reader = new ChannelGroupReader();
-        var verified = Enumerable.Range(0, 60_000).Select(i => $"m3u_{i}").ToArray();
-        var visible = verified.Append("m3u_offline").ToArray();
+        const string station = "m3u_news";
+        var limit = TimeSpan.FromSeconds(5);
+        using var cancelled = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reads = 0;
-        async Task Read(ChannelGroupSnapshot snapshot, CancellationToken token)
+        var first = reader.ReadAsync([station], () => true, async (snapshot, _) =>
         {
-            reads++;
-            entered.TrySetResult();
-            await release.Task.WaitAsync(token);
-            foreach (var id in verified) snapshot.Add("local", id, null);
-            snapshot.MissingTuner = true;
+            entered.SetResult();
+            await release.Task;
+            snapshot.Add("first", station, ["News"]);
+        }, cancelled.Token);
+
+        Task<ChannelGroupSnapshot?> second;
+        try
+        {
+            await entered.Task.WaitAsync(limit);
+            cancelled.Cancel();
+            second = reader.ReadAsync([station], () => true, (snapshot, _) =>
+            {
+                snapshot.Add("first", station, ["Sports"]);
+                return Task.CompletedTask;
+            }, default);
+            Assert.False(second.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
         }
 
-        Task<ChannelGroupSnapshot> Request() => reader.GetAsync(visible, (1, 1), () => true, Read, default, reuseVerifiedImport: true);
-        var first = Request();
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var waiting = Request();
-        release.SetResult();
-
-        var results = await Task.WhenAll(first, waiting);
-        Assert.Same(results[0], results[1]);
-        Assert.Equal(1, reads);
-        Assert.False((await Request()).HasVerifiedGroups);
-        Assert.Equal(2, reads);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(limit));
+        var completed = await second.WaitAsync(limit);
+        Assert.NotNull(completed);
+        Assert.Equal(["Sports"], Assert.IsType<string[]>(completed.GetVerifiedGroups(station)));
     }
 }

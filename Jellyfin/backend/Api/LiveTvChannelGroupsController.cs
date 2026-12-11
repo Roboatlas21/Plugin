@@ -15,11 +15,11 @@ public sealed class LiveTvChannelGroupsController(LiveTvChannelGroupsService gro
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
-    public async Task<IActionResult> Get(CancellationToken cancellationToken)
+    public IActionResult Get(CancellationToken cancellationToken)
     {
         var userId = this.GetUserIdFromClaims();
         if (!userId.HasValue || userId == Guid.Empty) return Unauthorized();
-        var lineup = await groups.GetAsync(userId.Value, cancellationToken);
+        var lineup = groups.GetLineup(userId.Value, cancellationToken);
         return lineup is null ? StatusCode(StatusCodes.Status503ServiceUnavailable) : Ok(lineup);
     }
 }

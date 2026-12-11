@@ -33,7 +33,7 @@ public sealed class LiveTvChannelGroupsService(
     internal async Task<ChannelGroupResult?> GetAsync(Guid userId, CancellationToken token)
     {
         var initial = _guideImport.State();
-        var saved = !initial.Ready || (!initial.Successful && initial.CompletedAt > 0) ? savedGroups.Current : null;
+        var saved = savedGroups.Current;
         if (!initial.Ready && saved is null) return null;
 
         var import = (initial.Generation, initial.CompletedAt);
@@ -46,8 +46,52 @@ public sealed class LiveTvChannelGroupsService(
         var viewer = new Lazy<object>(() => typeof(IUserManager).GetMethod(nameof(IUserManager.GetUserById), [typeof(Guid)])!
             .Invoke(users, [userId]) ?? throw new InvalidOperationException("Guide user is unavailable"));
         var channelsByXtream = GroupCapableChannels(visible);
-        var result = new ChannelGroupResult();
+        IReadOnlyList<BaseItemDto>? lineup = null;
+        IReadOnlyList<BaseItemDto> GetLineup() => lineup ??= GetVisibleChannelDtos(visible, options, viewer);
 
+        ChannelGroupResult? fromSaved = null;
+        if (saved is not null)
+        {
+            var current = initial.Successful && saved.CompletedAt == initial.CompletedAt && ImportCurrent();
+            var visibleLineup = GetLineup();
+            if (visibleLineup.Count == 0 && (!initial.Ready || !ImportCurrent())) return null;
+
+            fromSaved = MatchSavedGroups(saved, channelsByXtream, visibleLineup, partial: !current);
+            if (!current || !fromSaved.Partial)
+            {
+                fromSaved.SetChannels(visibleLineup);
+                return fromSaved;
+            }
+        }
+
+        // Recover missing assignments from the tuners only when the guide is settled.
+        if (ImportCurrent())
+        {
+            var result = await ReadCurrentGroupsAsync(channelsByXtream, import, ImportCurrent, fromSaved, token);
+            if (result is not null)
+            {
+                result.SetChannels(GetLineup());
+                if (ImportCurrent()) return result;
+            }
+        }
+
+        saved = savedGroups.Current;
+        if (saved is null) return null;
+        var fallbackLineup = GetLineup();
+        if (fallbackLineup.Count == 0) return null;
+
+        var fallback = MatchSavedGroups(saved, channelsByXtream, fallbackLineup, partial: true);
+        fallback.SetChannels(fallbackLineup);
+        return fallback;
+    }
+
+    private async Task<ChannelGroupResult?> ReadCurrentGroupsAsync(ILookup<bool, LiveTvChannel> channelsByXtream,
+        (long Generation, long CompletedAt) import, Func<bool> importCurrent, ChannelGroupResult? fromSaved, CancellationToken token)
+    {
+        var (m3u, xtream) = await ReadSnapshotsAsync(channelsByXtream, import, importCurrent, GuideSourceWait, token);
+        if (!importCurrent()) return null;
+
+        var result = new ChannelGroupResult();
         void ApplyGroups(ChannelGroupReader reader, ChannelGroupSnapshot? snapshot, IEnumerable<LiveTvChannel> channels)
         {
             if (snapshot is not null)
@@ -60,41 +104,39 @@ public sealed class LiveTvChannelGroupsService(
                 result.MarkChannelPartial(channel.Id.ToString("N"), reader.CanReusePreviousGroups(channel.ExternalId));
         }
 
-        IReadOnlyList<BaseItemDto>? lineup = null;
-        if (saved is null && ImportCurrent())
+        ApplyGroups(_m3uReader, m3u, channelsByXtream[false]);
+        ApplyGroups(_xtreamReader, xtream, channelsByXtream[true]);
+        if (fromSaved is not null && result.UnresolvedChannelIds is { } unresolved)
         {
-            var (m3u, xtream) = await ReadSnapshotsAsync(channelsByXtream, import, ImportCurrent, GuideSourceWait, token);
-            if (ImportCurrent())
-            {
-                ApplyGroups(_m3uReader, m3u, channelsByXtream[false]);
-                ApplyGroups(_xtreamReader, xtream, channelsByXtream[true]);
-                lineup = GetVisibleChannelDtos(visible, options, viewer);
-                result.SetChannels(lineup);
-                if (ImportCurrent()) return result;
-            }
+            foreach (var id in unresolved)
+                if (fromSaved.Groups.TryGetValue(id, out var groups)) result.Groups.TryAdd(id, groups);
         }
 
-        saved ??= savedGroups.Current;
-        if (saved is null) return null;
-        lineup ??= GetVisibleChannelDtos(visible, options, viewer);
-        if (lineup.Count == 0) return null;
+        return result;
+    }
 
+    private ChannelGroupResult MatchSavedGroups(LiveTvChannelGroupStore.Snapshot saved,
+        ILookup<bool, LiveTvChannel> channelsByXtream, IReadOnlyList<BaseItemDto> lineup, bool partial)
+    {
         // Keep the viewer's lineup query and permissions. Only reuse saved group memberships.
-        var savedResult = new ChannelGroupResult { PartialRequest = true, UnresolvedChannelIds = [] };
+        var result = new ChannelGroupResult { PartialRequest = partial, UnresolvedChannelIds = partial ? [] : null };
         var visibleIds = lineup.Select(channel => channel.Id).ToHashSet();
         foreach (var source in channelsByXtream)
         {
             var reader = source.Key ? _xtreamReader : _m3uReader;
             foreach (var channel in source)
             {
-                if (visibleIds.Contains(channel.Id) && reader.CanReusePreviousGroups(channel.ExternalId) &&
-                    saved.Find(channel.Id, channel.ExternalId, channel.Name) is { Groups.Length: > 0 } previous)
-                    savedResult.Groups[channel.Id.ToString("N")] = previous.Groups;
+                if (!visibleIds.Contains(channel.Id)) continue;
+
+                var id = channel.Id.ToString("N");
+                var previous = saved.Find(channel.Id, channel.ExternalId, channel.Name);
+                if (previous is null || !reader.CanReusePreviousGroups(channel.ExternalId))
+                    result.MarkChannelPartial(id, mayReusePreviousGroups: false);
+                else if (previous.Groups.Length != 0)
+                    result.Groups[id] = previous.Groups;
             }
         }
-
-        savedResult.SetChannels(lineup);
-        return savedResult;
+        return result;
     }
 
     internal async Task SaveRefreshSnapshotAsync(CancellationToken token)

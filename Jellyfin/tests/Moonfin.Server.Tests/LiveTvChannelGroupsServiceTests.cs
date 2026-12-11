@@ -230,6 +230,36 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
     }
 
+    [Fact]
+    public async Task CompletedSnapshotServesTheGuideWithoutAnotherTunerRead()
+    {
+        _tunerReady = true;
+        var viewerLookups = 0;
+        using var service = Service(userId =>
+        {
+            if (userId == _viewer) viewerLookups++;
+            return [_m3u, _native];
+        });
+        await service.SaveRefreshSnapshotAsync(default);
+
+        var response = Assert.IsType<OkObjectResult>(await Controller(service).Get(default));
+        AssertComplete(Assert.IsType<ChannelGroupResult>(response.Value), (_m3u, "News"), (_native, "New"));
+        Assert.Equal(1, _calls);
+        Assert.Equal(1, viewerLookups);
+    }
+
+    [Fact]
+    public async Task IncompleteSnapshotCanRecoverGroupsFromATunerAfterTheRefresh()
+    {
+        _pending.SetResult([]);
+        using var service = Service(_ => [_m3u, _native]);
+        await service.SaveRefreshSnapshotAsync(default);
+
+        _tunerReady = true;
+        var response = Assert.IsType<OkObjectResult>(await Controller(service).Get(default));
+        AssertComplete(Assert.IsType<ChannelGroupResult>(response.Value), (_m3u, "News"), (_native, "New"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

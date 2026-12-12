@@ -13,6 +13,12 @@ public sealed class LiveTvChannelGroupStore
         internal Channel? Find(Guid id, string externalId, string name) =>
             Channels.TryGetValue(id, out var channel) && channel != null && channel.ExternalId == externalId &&
             channel.Name == name && channel.Groups != null ? channel : null;
+
+        internal bool Matches(Snapshot previous) => CompletedAt == previous.CompletedAt &&
+            RetryM3u == previous.RetryM3u && RetryXtream == previous.RetryXtream &&
+            Channels.Count == previous.Channels.Count &&
+            Channels.All(entry => previous.Find(entry.Key, entry.Value.ExternalId, entry.Value.Name) is { } saved &&
+                entry.Value.Groups.AsSpan().SequenceEqual(saved.Groups));
     }
 
     private readonly string _path;

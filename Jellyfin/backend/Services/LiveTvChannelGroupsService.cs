@@ -93,28 +93,38 @@ public sealed class LiveTvChannelGroupsService(
         var (m3u, xtream) = await ReadSnapshotsAsync(m3uChannels, xtreamChannels, ImportCurrent, token);
         if (!ImportCurrent()) return;
 
+        var m3uConflicts = _m3uReader.StageConflicts(m3u);
+        var xtreamConflicts = _xtreamReader.StageConflicts(xtream);
         var memberships = new Dictionary<Guid, LiveTvChannelGroupStore.Channel>();
-        void CollectGroups(ChannelGroupReader reader, ChannelGroupSnapshot? snapshot, IEnumerable<LiveTvChannel> channels, bool read)
+        void CollectGroups(ChannelGroupReader.ConflictHistory conflicts, ChannelGroupSnapshot? snapshot,
+            IEnumerable<LiveTvChannel> channels, bool read)
         {
             foreach (var channel in channels)
             {
                 var groups = snapshot?.GetVerifiedGroups(channel.ExternalId);
                 if (groups is not null)
                     memberships[channel.Id] = new(channel.ExternalId, channel.Name, groups);
-                else if ((!read || reader.CanReusePreviousGroups(channel.ExternalId)) &&
+                else if ((!read || (snapshot?.HasIncompleteGroups(channel.ExternalId) != true &&
+                    conflicts.CanReusePreviousGroups(channel.ExternalId))) &&
                     previous?.Find(channel.Id, channel.ExternalId, channel.Name) is { } saved)
                     memberships[channel.Id] = saved;
             }
         }
 
-        CollectGroups(_m3uReader, m3u, channelsByXtream[false], readM3u);
-        CollectGroups(_xtreamReader, xtream, channelsByXtream[true], readXtream);
+        CollectGroups(m3uConflicts, m3u, channelsByXtream[false], readM3u);
+        CollectGroups(xtreamConflicts, xtream, channelsByXtream[true], readXtream);
 
         var snapshot = new LiveTvChannelGroupStore.Snapshot(initial.CompletedAt, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
             RetryXtream: xtreamChannels.Any() && (xtream is null || xtream.MissingTuner));
+        var changed = sameImport is null || !snapshot.Matches(sameImport);
         token.ThrowIfCancellationRequested();
-        _guideImport.PublishIfCurrent(initial, () => savedGroups.Publish(snapshot));
+        _guideImport.PublishIfCurrent(initial, () =>
+        {
+            _m3uReader.PublishedConflicts = m3uConflicts;
+            _xtreamReader.PublishedConflicts = xtreamConflicts;
+            if (changed) savedGroups.Publish(snapshot);
+        });
     }
 
     private async Task<(ChannelGroupSnapshot? M3u, ChannelGroupSnapshot? Xtream)> ReadSnapshotsAsync(
@@ -293,7 +303,8 @@ public sealed class LiveTvChannelGroupsService(
             try
             {
                 channels = await xtream.GetChannels(!_refreshXtreamCache, token);
-                _refreshXtreamCache = false;
+                // An empty response with stations still in the imported lineup can mean a provider outage.
+                _refreshXtreamCache = channels.Count == 0;
             }
             finally
             {
@@ -301,6 +312,11 @@ public sealed class LiveTvChannelGroupsService(
                 _refreshXtreamCache |= !importCurrent() || token.IsCancellationRequested;
             }
             token.ThrowIfCancellationRequested();
+            if (channels.Count == 0)
+            {
+                result.MissingTuner = true;
+                return;
+            }
             foreach (var channel in channels)
                 result.Add(channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
         }

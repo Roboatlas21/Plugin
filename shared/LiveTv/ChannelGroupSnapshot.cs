@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
@@ -113,6 +112,8 @@ namespace Moonfin.LiveTv
         internal string[]? GetVerifiedGroups(string? id) =>
             !string.IsNullOrEmpty(id) && IsVerified(id) ? _channels[id].Groups.OrderBy(group => group, StringComparer.Ordinal).ToArray() : null;
 
+        internal bool HasIncompleteGroups(string id) => _incompleteGroups.Contains(id);
+
         public void Add(string? hostId, string? externalId, IEnumerable<string>? labels, Guid? playlist = null)
         {
             if (externalId == null || !IncludesVisibleId(externalId)) return;
@@ -156,13 +157,22 @@ namespace Moonfin.LiveTv
     // A timed-out background read can still be running when the next refresh starts.
     internal sealed class ChannelGroupReader
     {
-        private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
-        private readonly ConcurrentDictionary<string, Guid?> _conflicts = new(StringComparer.OrdinalIgnoreCase);
-        private bool _conflictHistoryOverflow;
+        internal sealed record ConflictHistory(Dictionary<string, Guid?> Known, bool Overflow)
+        {
+            public bool CanReusePreviousGroups(string externalId) => !Overflow && !Known.ContainsKey(externalId);
+        }
 
-        // The snapshot worker checks conflict history before carrying forward saved memberships.
-        public bool CanReusePreviousGroups(string externalId) =>
-            !Volatile.Read(ref _conflictHistoryOverflow) && !_conflicts.ContainsKey(externalId);
+        private readonly SemaphoreSlim _gate = new SemaphoreSlim(1);
+        internal ConflictHistory PublishedConflicts { get; set; } = new(new(StringComparer.OrdinalIgnoreCase), false);
+
+        // The worker prepares conflicts off the request path and commits them only for a current import.
+        internal ConflictHistory StageConflicts(ChannelGroupSnapshot? snapshot)
+        {
+            var previous = PublishedConflicts;
+            if (snapshot is null) return previous;
+            var known = new Dictionary<string, Guid?>(previous.Known, StringComparer.OrdinalIgnoreCase);
+            return new(known, snapshot.UpdateConflicts(known, previous.Overflow));
+        }
 
         public async Task<ChannelGroupSnapshot?> ReadAsync(IEnumerable<string> visibleIds, Func<bool> importCurrent,
             Func<ChannelGroupSnapshot, CancellationToken, Task> read, CancellationToken token)
@@ -176,10 +186,7 @@ namespace Moonfin.LiveTv
                 var current = new ChannelGroupSnapshot(visibleIds);
                 await read(current, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (!importCurrent()) return null;
-
-                Volatile.Write(ref _conflictHistoryOverflow, current.UpdateConflicts(_conflicts, _conflictHistoryOverflow));
-                return current;
+                return importCurrent() ? current : null;
             }
             finally { _gate.Release(); }
         }

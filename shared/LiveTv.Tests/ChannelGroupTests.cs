@@ -69,7 +69,28 @@ public class ChannelGroupTests
         }
 
         Assert.Null(await read.WaitAsync(limit));
-        Assert.True(reader.CanReusePreviousGroups(station));
+        Assert.True(reader.PublishedConflicts.CanReusePreviousGroups(station));
+    }
+
+    [Fact]
+    public async Task ConflictsFromACompletedSourceRemainProvisionalUntilPublication()
+    {
+        var reader = new ChannelGroupReader();
+        const string station = "m3u_news";
+        var snapshot = await reader.ReadAsync([station], () => true, (result, _) =>
+        {
+            result.Add("first", station, ["News"]);
+            result.Add("second", station, ["Sports"]);
+            return Task.CompletedTask;
+        }, default);
+        Assert.NotNull(snapshot);
+
+        var staged = reader.StageConflicts(snapshot);
+
+        Assert.False(staged.CanReusePreviousGroups(station));
+        Assert.True(reader.PublishedConflicts.CanReusePreviousGroups(station));
+        reader.PublishedConflicts = staged;
+        Assert.False(reader.StageConflicts(null).CanReusePreviousGroups(station));
     }
 
     [Fact]

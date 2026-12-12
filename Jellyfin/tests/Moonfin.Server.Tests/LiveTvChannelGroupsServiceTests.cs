@@ -34,6 +34,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private TaskState _importState = TaskState.Idle;
     private int _calls;
     private bool _tunerReady;
+    private bool _lastXtreamReadUsedCache;
     private ITaskManager? _tasks;
     private IScheduledTaskWorker? _refreshTask;
     private LiveTvChannelGroupStore? _store;
@@ -106,9 +107,10 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         }, dispatchEvents: true);
         _store = new LiveTvChannelGroupStore(Path.Combine(_cache.FullName, "guide-channel-groups.json"),
             new NoOpLogger<LiveTvChannelGroupStore>());
-        var tuner = RecordingHostProxy.Create<ITunerHost>((m, _) => {
+        var tuner = RecordingHostProxy.Create<ITunerHost>((m, args) => {
             if (m.Name == "get_Type") return "xtream-library";
             Assert.Equal("GetChannels", m.Name);
+            _lastXtreamReadUsedCache = (bool)args![0]!;
             Interlocked.Increment(ref _calls);
             var response = _tunerReady ? Task.FromResult(Stations("New")) : _pending.Task;
             _started.TrySetResult();
@@ -448,6 +450,41 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ReconciliationDoesNotWriteAnUnchangedSnapshot()
+    {
+        var m3uReads = 0;
+        using var service = Service(_ => [_m3u], onReadM3u: () => Interlocked.Increment(ref m3uReads));
+        WriteCache("News", 6);
+        await service.SaveRefreshSnapshotAsync(default);
+        var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+        File.SetLastWriteTimeUtc(path, _start);
+        var writtenAt = File.GetLastWriteTimeUtc(path);
+
+        await service.SaveRefreshSnapshotAsync(default);
+
+        Assert.Equal(2, m3uReads);
+        Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Fact]
+    public async Task ReconciliationRetriesAnEmptyXtreamResponseWithoutUsingItsCache()
+    {
+        using var service = Service(_ => [_native]);
+        _pending.SetResult([]);
+
+        await service.SaveRefreshSnapshotAsync(default);
+        Assert.True(_lastXtreamReadUsedCache);
+        AssertPartial(service.GetLineup(_viewer, default));
+
+        _tunerReady = true;
+        await service.SaveRefreshSnapshotAsync(default);
+
+        Assert.Equal(2, _calls);
+        Assert.False(_lastXtreamReadUsedCache);
+        AssertComplete(service.GetLineup(_viewer, default), (_native, "New"));
+    }
+
+    [Fact]
     public async Task WorkerStopsWhileARefreshIsBlocked()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -584,6 +621,26 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         await service.SaveRefreshSnapshotAsync(default);
 
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
+    }
+
+    [Fact]
+    public async Task ARejectedGroupSetCannotCarryForwardObsoleteGroups()
+    {
+        using var service = Service(_ => [_m3u]);
+        await service.SaveRefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        var path = Path.Combine(_cache.FullName, "first_channels");
+        var repeatedRows = Enumerable.Range(0, 257)
+            .Select(index => new { Id = _m3u.ExternalId, ChannelGroup = $"Group {index}" });
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(repeatedRows));
+        File.SetLastWriteTimeUtc(path, _start.AddMinutes(6));
+
+        await service.SaveRefreshSnapshotAsync(default);
+
+        AssertPartial(service.GetLineup(_viewer, default));
     }
 
     [Fact]

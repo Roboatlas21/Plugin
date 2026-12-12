@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Jellyfin.Data.Events;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -21,6 +22,7 @@ public sealed class LiveTvChannelGroupsService(
     IDtoService dtos) : IDisposable
 {
     internal const string RefreshGuideTaskKey = "RefreshGuide";
+    private const string M3uChannelIdPrefix = "m3u_";
     private static readonly TimeSpan DefaultTunerReadTimeout = TimeSpan.FromSeconds(30);
     // The refresh worker reads each tuner type independently and tracks its channel ID conflicts.
     private readonly ChannelGroupReader _m3uReader = new();
@@ -189,7 +191,7 @@ public sealed class LiveTvChannelGroupsService(
     // Jellyfin lists its built-in tuners under the service name "Emby".
     private static IEnumerable<LiveTvChannel> GroupCapableChannels(IEnumerable<BaseItem> channels) => channels.OfType<LiveTvChannel>()
         .Where(channel => channel.ServiceName == "Emby" && channel.ExternalId is { } id &&
-            (id.StartsWith("m3u_", StringComparison.Ordinal) || IsNativeXtreamChannel(id)));
+            (id.StartsWith(M3uChannelIdPrefix, StringComparison.Ordinal) || IsNativeXtreamChannel(id)));
 
     private IReadOnlyList<BaseItemDto> GetVisibleChannelDtos(IReadOnlyList<BaseItem> channels, DtoOptions options, Guid userId)
     {
@@ -218,12 +220,15 @@ public sealed class LiveTvChannelGroupsService(
             return;
         }
         var configured = ((LiveTvOptions)config.GetConfiguration("livetv")).TunerHosts;
+        var importedPlaylists = GetImportedM3uPlaylists(result.VisibleIds);
         // Read the imported M3U lineup instead of downloading the playlist again.
         // Jellyfin's tuner may refetch it even with caching enabled.
         // Jellyfin derives M3U channel IDs from the playlist URL and stream URL, not the tuner ID.
         // When two tuners share a playlist, an unreadable cache can hide a conflicting source.
         foreach (var sources in configured.Where(host => IsM3u(host.Type)).GroupBy(host => host.Url, StringComparer.Ordinal))
         {
+            if (importedPlaylists != null && sources.Key is { } url && !importedPlaylists.Contains(url.GetMD5())) continue;
+
             var caches = new List<(string HostId, ImportedM3uChannel[] Channels)>();
             var completePlaylist = true;
             foreach (var host in sources)
@@ -261,6 +266,23 @@ public sealed class LiveTvChannelGroupsService(
             }
         }
         result.CheckForMissingM3uStations();
+    }
+
+    private static HashSet<Guid>? GetImportedM3uPlaylists(IEnumerable<string> externalIds)
+    {
+        const int HashLength = 32;
+        var playlists = new HashSet<Guid>();
+        foreach (var id in externalIds)
+        {
+            // Jellyfin uses the playlist and stream URL hashes. Keep the broader retry for unknown ID formats.
+            if (id.Length != M3uChannelIdPrefix.Length + (2 * HashLength) ||
+                !Guid.TryParseExact(id.AsSpan(M3uChannelIdPrefix.Length, HashLength), "N", out var playlist) ||
+                !Guid.TryParseExact(id.AsSpan(M3uChannelIdPrefix.Length + HashLength), "N", out _))
+                return null;
+
+            playlists.Add(playlist);
+        }
+        return playlists;
     }
 
     private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, TaskResult? import,

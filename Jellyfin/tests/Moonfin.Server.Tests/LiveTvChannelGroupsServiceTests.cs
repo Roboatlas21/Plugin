@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Jellyfin.Data.Entities;
 using Jellyfin.Data.Events;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
@@ -577,6 +578,29 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         if (hadCategories) Assert.False(_lastXtreamReadUsedCache);
         var expected = categoriesRecover ? new[] { (_native, "Sports") } : [];
         AssertComplete(service.GetLineup(_viewer, default), expected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task M3uRetriesCheckMissingCachesOnlyForImportedPlaylists(bool sharesPlaylist)
+    {
+        var first = Playlist("first", "news.example");
+        var second = Playlist("second", sharesPlaylist ? "news.example" : "other.example");
+        _m3u.ExternalId = $"m3u_{first.Url.GetMD5():N}{Guid.NewGuid():N}";
+        var m3uReads = 0;
+        using var service = Service(_ => [_m3u], configuredTuners: [first, second],
+            onReadM3u: () => Interlocked.Increment(ref m3uReads));
+
+        await service.RefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+
+        var lineup = service.GetLineup(_viewer, default);
+        if (sharesPlaylist)
+            AssertPartial(lineup);
+        else
+            AssertComplete(lineup, (_m3u, "News"));
+        Assert.Equal(sharesPlaylist ? 2 : 1, m3uReads);
     }
 
     [Fact]

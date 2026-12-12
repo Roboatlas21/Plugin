@@ -69,6 +69,7 @@ namespace Moonfin.LiveTv
                     {
                         if (MissingTuner)
                         {
+                            // Keep the bounded history entry so a later retry can prove the same recovery.
                             (recovered ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(id);
                         }
                         else
@@ -84,13 +85,6 @@ namespace Moonfin.LiveTv
                         _ambiguous.TryAdd(id, playlist);
                     }
                 }
-            }
-            // A later partial read needs the same playlist evidence if the history is over capacity.
-            if (recovered != null && !overflow &&
-                _ambiguous.Keys.Count(id => !known.ContainsKey(id)) <= (long)limit - knownCount + recovered.Count)
-            {
-                foreach (var id in recovered) known.Remove(id);
-                knownCount -= recovered.Count;
             }
             foreach (var (id, playlist) in _ambiguous)
             {
@@ -112,6 +106,8 @@ namespace Moonfin.LiveTv
 
         public ChannelGroupSnapshot(IEnumerable<string> visibleIds) =>
             _visibleIds = new HashSet<string>(visibleIds, StringComparer.OrdinalIgnoreCase);
+
+        internal IEnumerable<string> VisibleIds => _visibleIds;
 
         public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
 

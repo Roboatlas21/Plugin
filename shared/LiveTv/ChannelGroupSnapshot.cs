@@ -42,7 +42,8 @@ namespace Moonfin.LiveTv
     {
         private const int MaxTrackedConflicts = 100_000;
         private const int MaxGroupsPerChannel = 256;
-        private readonly record struct Source(string? HostId, string ExternalId, HashSet<string> Groups, Guid? Playlist);
+        private readonly record struct Source(string? HostId, string ExternalId, HashSet<string> Groups, Guid? Playlist,
+            bool CompletePlaylist);
 
         private readonly HashSet<string> _visibleIds;
         private readonly Dictionary<string, Source> _channels = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
@@ -99,7 +100,7 @@ namespace Moonfin.LiveTv
         public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
 
         private bool HasExactGroups(string id) => !_incompleteGroups.Contains(id) &&
-            _channels.TryGetValue(id, out var source) && source.ExternalId == id;
+            _channels.TryGetValue(id, out var source) && source.ExternalId == id && source.CompletePlaylist;
 
         // Once history was dropped, an unverified station could have a forgotten conflict.
         private bool IsAmbiguous(string id) => _ambiguous.ContainsKey(id) ||
@@ -114,7 +115,8 @@ namespace Moonfin.LiveTv
 
         internal bool HasIncompleteGroups(string id) => _incompleteGroups.Contains(id);
 
-        public void Add(string? hostId, string? externalId, IEnumerable<string>? labels, Guid? playlist = null)
+        public void Add(string? hostId, string? externalId, IEnumerable<string>? labels, Guid? playlist = null,
+            bool completePlaylist = true)
         {
             if (externalId == null || !IncludesVisibleId(externalId)) return;
             if (_ambiguous.TryGetValue(externalId, out var conflictingPlaylist))
@@ -124,7 +126,7 @@ namespace Moonfin.LiveTv
             }
             if (!_channels.TryGetValue(externalId, out var source))
             {
-                source = new Source(hostId, externalId, new HashSet<string>(StringComparer.Ordinal), playlist);
+                source = new Source(hostId, externalId, new HashSet<string>(StringComparer.Ordinal), playlist, completePlaylist);
                 _channels.Add(externalId, source);
             }
             else if (source.HostId != hostId || source.ExternalId != externalId)

@@ -62,16 +62,9 @@ public sealed class LiveTvChannelGroupsService(
         return result;
     }
 
-    internal async Task SaveRefreshSnapshotAsync(CancellationToken token)
+    internal async Task RefreshSnapshotAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        await PublishRefreshSnapshotAsync(token);
-        token.ThrowIfCancellationRequested();
-        await savedGroups.PersistAsync(token);
-    }
-
-    private async Task PublishRefreshSnapshotAsync(CancellationToken token)
-    {
         var initial = _guideImport.State();
         var previous = savedGroups.Current;
         if (!initial.Ready || !initial.Successful || initial.CompletedAt <= 0 || previous?.CompletedAt > initial.CompletedAt) return;
@@ -205,6 +198,7 @@ public sealed class LiveTvChannelGroupsService(
         foreach (var sources in configured.Where(host => IsM3u(host.Type)).GroupBy(host => host.Url, StringComparer.Ordinal))
         {
             var caches = new List<(string HostId, ImportedM3uChannel[] Channels)>();
+            var completePlaylist = true;
             foreach (var host in sources)
             {
                 token.ThrowIfCancellationRequested();
@@ -212,8 +206,8 @@ public sealed class LiveTvChannelGroupsService(
                 if (channels == null)
                 {
                     result.MissingTuner = true;
-                    caches.Clear();
-                    break;
+                    completePlaylist = false;
+                    continue;
                 }
                 caches.Add((host.Id, channels.Where(channel => result.IncludesVisibleId(channel?.Id)).ToArray()));
             }
@@ -228,13 +222,13 @@ public sealed class LiveTvChannelGroupsService(
                 {
                     foreach (var channel in channels)
                         result.Add(hostId, channel.Id, channel.ChannelGroup is { } group ? [group] : null,
-                            playlist: playlist);
+                            playlist: playlist, completePlaylist: completePlaylist);
                     continue;
                 }
 
                 foreach (var station in channels.GroupBy(channel => channel.Id, StringComparer.Ordinal))
                     result.Add(hostId, station.Key, station.Select(channel => channel.ChannelGroup).OfType<string>(),
-                        playlist: playlist);
+                        playlist: playlist, completePlaylist: completePlaylist);
             }
         }
     }

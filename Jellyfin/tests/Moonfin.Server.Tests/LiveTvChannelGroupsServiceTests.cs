@@ -22,7 +22,7 @@ using Xunit;
 
 namespace Moonfin.Server.Tests;
 
-public class LiveTvChannelGroupsServiceTests : IDisposable
+public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 {
     private readonly DirectoryInfo _cache = Directory.CreateTempSubdirectory();
     private readonly Guid _viewer = Guid.NewGuid();
@@ -30,7 +30,9 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<List<ChannelInfo>> _pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly DateTime _start = DateTime.UtcNow.AddHours(-1);
-    private readonly TaskResult _import = new() { Status = TaskCompletionStatus.Completed };
+    private TaskResult _import = new() { Status = TaskCompletionStatus.Completed };
+    private readonly List<Task> _writes = [];
+    private bool _disposing;
     private TaskState _importState = TaskState.Idle;
     private int _calls;
     private bool _tunerReady;
@@ -40,7 +42,41 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     private LiveTvChannelGroupStore? _store;
     private event EventHandler<TaskCompletionEventArgs>? _taskCompleted;
 
-    public void Dispose() { _pending.TrySetResult([]); _cache.Delete(true); }
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        _pending.TrySetResult([]);
+        Task writes;
+        lock (_writes)
+        {
+            _disposing = true;
+            writes = Task.WhenAll(_writes);
+        }
+        await writes.WaitAsync(TimeSpan.FromSeconds(15));
+        _cache.Delete(true);
+    }
+
+    private async Task TrackWriteAsync(string path, string json, CancellationToken token,
+        Func<string, string, CancellationToken, Task> write)
+    {
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_writes)
+        {
+            if (_disposing) return;
+            _writes.Add(finished.Task);
+        }
+
+        try
+        {
+            await write(path, json, token);
+        }
+        finally
+        {
+            finished.TrySetResult();
+        }
+    }
+
     private static LiveTvChannel Channel(string id) => new() { Id = Guid.NewGuid(), Name = id, ExternalId = id, ServiceName = "Emby" };
     private static List<ChannelInfo> Stations(string group) => [new() { Id = "xtream_42", TunerHostId = "native", ChannelGroup = group }];
     private static TunerHostInfo Playlist(string hostId, string domain) =>
@@ -81,7 +117,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
-        ILogger<LiveTvChannelGroupsService>? logger = null)
+        ILogger<LiveTvChannelGroupsService>? logger = null, Func<string, string, CancellationToken, Task>? writeSnapshot = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -94,7 +130,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         var task = RecordingHostProxy.Create<IScheduledTask>((_, _) => "RefreshGuide");
         var worker = RecordingHostProxy.Create<IScheduledTaskWorker>((m, _) => m.Name switch {
             "get_ScheduledTask" => task, "get_State" => _importState,
-            "get_LastExecutionResult" => _import,
+            "get_LastExecutionResult" => Volatile.Read(ref _import),
             _ => throw new NotSupportedException(m.Name)
         });
         _refreshTask = worker;
@@ -106,7 +142,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             return null;
         }, dispatchEvents: true);
         _store = new LiveTvChannelGroupStore(Path.Combine(_cache.FullName, "guide-channel-groups.json"),
-            new NoOpLogger<LiveTvChannelGroupStore>());
+            new NoOpLogger<LiveTvChannelGroupStore>(),
+            (path, json, token) => TrackWriteAsync(path, json, token, writeSnapshot ?? LiveTvChannelGroupStore.WriteSnapshotAsync));
         var tuner = RecordingHostProxy.Create<ITunerHost>((m, args) => {
             if (m.Name == "get_Type") return "xtream-library";
             Assert.Equal("GetChannels", m.Name);
@@ -149,7 +186,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     {
         var hidden = Channel("m3u_missing");
         using var service = Service(_ => [_m3u, hidden], includeInDtos: item => item.Id == _m3u.Id);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         var result = service.GetLineup(_viewer, default);
         Assert.NotNull(result);
@@ -180,7 +217,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             }));
         }
         File.SetLastWriteTimeUtc(cachePath, _start.AddMinutes(1));
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         var result = service.GetLineup(_viewer, default);
 
@@ -202,7 +239,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             _importState = TaskState.Running;
             return [];
         });
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         var response = Assert.IsType<StatusCodeResult>(Controller(service).Get(default));
 
@@ -233,7 +270,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             if (userId == _viewer) viewerLookups++;
             return [_m3u, _native];
         });
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
         AssertComplete(Assert.IsType<ChannelGroupResult>(response.Value), (_m3u, "News"), (_native, "New"));
@@ -247,7 +284,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         _pending.SetResult([]);
         var m3uReads = 0;
         using var service = Service(_ => [_m3u, _native], onReadM3u: () => m3uReads++);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         _tunerReady = true;
         var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
@@ -271,7 +308,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             await File.WriteAllTextAsync(Path.Combine(_cache.FullName, "first_channels"), JsonSerializer.Serialize(
                 new[] { _m3u, hidden, replaced }.Select(channel => new { Id = channel.ExternalId, ChannelGroup = "News" })));
             File.SetLastWriteTimeUtc(Path.Combine(_cache.FullName, "first_channels"), _start.AddMinutes(1));
-            await firstServer.SaveRefreshSnapshotAsync(default);
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store!.PersistAsync(default);
         }
 
         if (refreshAlreadyRunning) _importState = TaskState.Running;
@@ -304,7 +342,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         using var started = new CancellationTokenSource();
         var lifetime = RecordingHostProxy.Create<IHostApplicationLifetime>((method, _) => method.Name == "get_ApplicationStarted"
             ? started.Token : CancellationToken.None);
-        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _tasks!, lifetime,
+        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _store!, _tasks!, lifetime,
             new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>());
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
@@ -344,6 +382,70 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task WorkerPublishesNewGroupsWhileAnOlderSnapshotWriteIsBlocked()
+    {
+        var writeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var latestSaved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writes = 0;
+        async Task WriteAsync(string path, string json, CancellationToken token)
+        {
+            var write = Interlocked.Increment(ref writes);
+            if (write == 1)
+            {
+                writeStarted.TrySetResult();
+                await releaseWrite.Task;
+            }
+            await LiveTvChannelGroupStore.WriteSnapshotAsync(path, json, token);
+            if (write == 2) latestSaved.TrySetResult();
+        }
+
+        using var service = Service(_ => [_m3u], writeSnapshot: WriteAsync);
+        using var started = new CancellationTokenSource();
+        var lifetime = RecordingHostProxy.Create<IHostApplicationLifetime>((method, _) => method.Name == "get_ApplicationStarted"
+            ? started.Token : CancellationToken.None);
+        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _store!, _tasks!, lifetime,
+            new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>());
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        await worker.StartAsync(default);
+        try
+        {
+            started.Cancel();
+            await writeStarted.Task.WaitAsync(deadline.Token);
+            foreach (var (minute, group) in new[] { (10, "Sports"), (15, "Movies") })
+            {
+                WriteCache(group, minute - 4);
+                var completed = new TaskResult
+                {
+                    StartTimeUtc = _import.EndTimeUtc,
+                    EndTimeUtc = _start.AddMinutes(minute),
+                    Status = TaskCompletionStatus.Completed
+                };
+                Volatile.Write(ref _import, completed);
+                _taskCompleted?.Invoke(_refreshTask, new TaskCompletionEventArgs(_refreshTask!, completed));
+                while (_store!.Current?.CompletedAt != completed.EndTimeUtc.Ticks)
+                    await Task.Delay(20, deadline.Token);
+                AssertComplete(service.GetLineup(_viewer, default), (_m3u, group));
+            }
+            Assert.Equal(1, Volatile.Read(ref writes));
+
+            releaseWrite.TrySetResult();
+            await latestSaved.Task.WaitAsync(deadline.Token);
+            var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+            var restored = new LiveTvChannelGroupStore(path, new NoOpLogger<LiveTvChannelGroupStore>()).Current;
+            Assert.NotNull(restored);
+            Assert.Equal(_import.EndTimeUtc.Ticks, restored.CompletedAt);
+            Assert.Equal(["Movies"], restored.Channels[_m3u.Id].Groups);
+        }
+        finally
+        {
+            releaseWrite.TrySetResult();
+            await worker.StopAsync(default);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -365,7 +467,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         using var started = new CancellationTokenSource();
         var lifetime = RecordingHostProxy.Create<IHostApplicationLifetime>((method, _) => method.Name == "get_ApplicationStarted"
             ? started.Token : CancellationToken.None);
-        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _tasks!, lifetime,
+        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _store!, _tasks!, lifetime,
             new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>()) { ReconcileInterval = TimeSpan.FromMilliseconds(20) };
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
@@ -381,12 +483,14 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             started.Cancel();
             await WaitForSnapshotAsync(_import.EndTimeUtc.Ticks);
 
-            _importState = TaskState.Running;
-            _import.StartTimeUtc = _import.EndTimeUtc;
-            _import.EndTimeUtc = _start.AddMinutes(10);
             WriteCache("Sports", 6);
             Volatile.Write(ref failLookup, failFirstLookup);
-            _importState = TaskState.Idle;
+            Volatile.Write(ref _import, new TaskResult
+            {
+                StartTimeUtc = _import.EndTimeUtc,
+                EndTimeUtc = _start.AddMinutes(10),
+                Status = TaskCompletionStatus.Completed
+            });
 
             await WaitForSnapshotAsync(_import.EndTimeUtc.Ticks);
             Assert.Equal(failFirstLookup ? 3 : 2, Volatile.Read(ref attempts));
@@ -415,15 +519,15 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             _pending.SetException(new IOException("The Xtream tuner is temporarily unavailable"));
         }
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertPartial(service.GetLineup(_viewer, default), failedM3u ? (_native, "New") : (_m3u, "News"));
 
         _tunerReady = true;
         if (failedM3u) WriteCache("News", 1);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         Assert.Equal(failedM3u ? 2 : 1, m3uReads);
         Assert.Equal(failedM3u ? 1 : 2, _calls);
     }
@@ -436,12 +540,14 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
         var blockedWrite = Directory.CreateDirectory(path + ".tmp");
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+        await _store!.PersistAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
         Assert.False(File.Exists(path));
         blockedWrite.Delete();
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+        await _store.PersistAsync(default);
         var afterRestart = new LiveTvChannelGroupStore(path, new NoOpLogger<LiveTvChannelGroupStore>());
         var restored = afterRestart.Current;
         Assert.NotNull(restored);
@@ -450,17 +556,41 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SnapshotRecoveryUsesTheBackupWhenThePrimaryContainsANullChannel()
+    {
+        using var service = Service(_ => [_m3u]);
+        await service.RefreshSnapshotAsync(default);
+        await _store!.PersistAsync(default);
+        var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+        File.Copy(path, AtomicFile.BackupPath(path));
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
+        {
+            CompletedAt = _import.EndTimeUtc.Ticks,
+            Channels = new Dictionary<Guid, object?> { [_m3u.Id] = null }
+        }));
+
+        var restored = new LiveTvChannelGroupStore(path, new NoOpLogger<LiveTvChannelGroupStore>()).Current;
+
+        Assert.NotNull(restored);
+        var channel = restored.Find(_m3u.Id, _m3u.ExternalId, _m3u.Name);
+        Assert.NotNull(channel);
+        Assert.Equal(["News"], channel.Groups);
+    }
+
+    [Fact]
     public async Task ReconciliationDoesNotWriteAnUnchangedSnapshot()
     {
         var m3uReads = 0;
         using var service = Service(_ => [_m3u], onReadM3u: () => Interlocked.Increment(ref m3uReads));
         WriteCache("News", 6);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+        await _store!.PersistAsync(default);
         var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
         File.SetLastWriteTimeUtc(path, _start);
         var writtenAt = File.GetLastWriteTimeUtc(path);
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+        await _store.PersistAsync(default);
 
         Assert.Equal(2, m3uReads);
         Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(path));
@@ -472,12 +602,12 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         using var service = Service(_ => [_native]);
         _pending.SetResult([]);
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         Assert.True(_lastXtreamReadUsedCache);
         AssertPartial(service.GetLineup(_viewer, default));
 
         _tunerReady = true;
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         Assert.Equal(2, _calls);
         Assert.False(_lastXtreamReadUsedCache);
@@ -488,18 +618,26 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     public async Task WorkerStopsWhileARefreshIsBlocked()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var release = new ManualResetEventSlim();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var leftGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var limit = TimeSpan.FromSeconds(5);
         using var service = Service(_ =>
         {
             entered.TrySetResult();
-            Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
-            return [_m3u];
+            try
+            {
+                Assert.True(release.Task.Wait(TimeSpan.FromSeconds(15)));
+                return [_m3u];
+            }
+            finally
+            {
+                leftGate.TrySetResult();
+            }
         });
         using var started = new CancellationTokenSource();
         var lifetime = RecordingHostProxy.Create<IHostApplicationLifetime>((method, _) => method.Name == "get_ApplicationStarted"
             ? started.Token : CancellationToken.None);
-        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _tasks!, lifetime,
+        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _store!, _tasks!, lifetime,
             new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>());
 
         await worker.StartAsync(default);
@@ -512,7 +650,8 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         }
         finally
         {
-            release.Set();
+            release.TrySetResult();
+            if (entered.Task.IsCompletedSuccessfully) await leftGate.Task.WaitAsync(limit);
         }
     }
 
@@ -523,7 +662,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     {
         var hasChannels = true;
         using var service = Service(_ => hasChannels ? [_m3u] : []);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
 
         _import.StartTimeUtc = _import.EndTimeUtc;
@@ -539,7 +678,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     public async Task StableEmptyLineupReturnsOk()
     {
         using var service = Service(_ => []);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
         var result = Assert.IsType<ChannelGroupResult>(response.Value);
@@ -551,14 +690,39 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     public async Task KnownConflictsStillWithholdPreviousGroupsAfterRefresh()
     {
         using var service = Service(_ => [_m3u], configuredTuners: SeparatePlaylists());
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
 
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
         WriteCache("News", 6);
         WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(6));
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+
+        AssertPartial(service.GetLineup(_viewer, default));
+    }
+
+    [Theory]
+    [InlineData("first")]
+    [InlineData("third")]
+    public async Task UnreadableM3uCacheCannotHideAConflictInTheSamePlaylist(string missingHost)
+    {
+        const string playlist = "news.example";
+        using var service = Service(_ => [_m3u],
+            configuredTuners: [Playlist("first", playlist), Playlist("second", playlist), Playlist("third", playlist)]);
+        WriteHostCache("second", _m3u, "News", _start.AddMinutes(1));
+        WriteHostCache("third", _m3u, "News", _start.AddMinutes(1));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        WriteHostCache("first", _m3u, "Sports", _start.AddMinutes(6));
+        WriteHostCache("second", _m3u, "Movies", _start.AddMinutes(6));
+        WriteHostCache("third", _m3u, "Music", _start.AddMinutes(6));
+        File.Delete(Path.Combine(_cache.FullName, missingHost + "_channels"));
+
+        await service.RefreshSnapshotAsync(default);
 
         AssertPartial(service.GetLineup(_viewer, default));
     }
@@ -579,7 +743,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             }
             return [_m3u];
         }, configuredTuners: SeparatePlaylists());
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
 
         holdViewer = true;
@@ -591,13 +755,13 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             _import.EndTimeUtc = _start.AddMinutes(10);
             WriteCache("News", 6);
             WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(6));
-            await service.SaveRefreshSnapshotAsync(default);
+            await service.RefreshSnapshotAsync(default);
 
             _import.StartTimeUtc = _import.EndTimeUtc;
             _import.EndTimeUtc = _start.AddMinutes(15);
             WriteCache("Sports", 11);
             WriteHostCache("second", Channel("m3u_other"), "Movies", _start.AddMinutes(11));
-            await service.SaveRefreshSnapshotAsync(default);
+            await service.RefreshSnapshotAsync(default);
         }
         finally
         {
@@ -612,13 +776,13 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     {
         var other = Channel("m3u_other");
         using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists());
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
 
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
         WriteHostCache("second", other, "Movies", _start.AddMinutes(6));
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
     }
@@ -627,7 +791,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     public async Task ARejectedGroupSetCannotCarryForwardObsoleteGroups()
     {
         using var service = Service(_ => [_m3u]);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
 
         _import.StartTimeUtc = _import.EndTimeUtc;
@@ -638,7 +802,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(repeatedRows));
         File.SetLastWriteTimeUtc(path, _start.AddMinutes(6));
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         AssertPartial(service.GetLineup(_viewer, default));
     }
@@ -657,7 +821,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         WriteCache("News", 6);
         WriteHostCache("second", _m3u, "News", _start.AddMinutes(6));
 
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         Assert.Empty(messages);
 
         var invalid = Path.Combine(_cache.FullName, "first_channels");
@@ -666,9 +830,9 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
         File.Delete(Path.Combine(_cache.FullName, "second_channels"));
 
         _import.EndTimeUtc = _start.AddMinutes(7);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         _import.EndTimeUtc = _start.AddMinutes(8);
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         var warnings = messages.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message);
         Assert.Collection(warnings,
@@ -690,7 +854,7 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
 
         try
         {
-            var refresh = service.SaveRefreshSnapshotAsync(default);
+            var refresh = service.RefreshSnapshotAsync(default);
             await Task.WhenAll(m3uStarted.Task, _started.Task).WaitAsync(limit);
             _pending.SetResult(Stations("New"));
 
@@ -717,13 +881,13 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
             m3uStarted.TrySetResult();
             releaseM3u.Task.WaitAsync(limit).GetAwaiter().GetResult();
         });
-        await service.SaveRefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
         WriteCache("Sports", 6);
         blockM3u = true;
 
-        var refresh = service.SaveRefreshSnapshotAsync(default);
+        var refresh = service.RefreshSnapshotAsync(default);
         try
         {
             await m3uStarted.Task.WaitAsync(limit);

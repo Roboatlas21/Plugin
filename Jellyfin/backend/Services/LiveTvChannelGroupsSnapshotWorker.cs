@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Moonfin.Server.Services;
 
-public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService groups, ITaskManager tasks,
+public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService groups, LiveTvChannelGroupStore store, ITaskManager tasks,
     IHostApplicationLifetime lifetime, ILogger<LiveTvChannelGroupsSnapshotWorker> logger) : BackgroundService
 {
     internal TimeSpan ReconcileInterval { get; init; } = TimeSpan.FromMinutes(1);
@@ -13,6 +13,7 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var refreshes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { SingleReader = true });
+        var writes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { SingleReader = true });
 
         void OnTaskCompleted(object? sender, TaskCompletionEventArgs args)
         {
@@ -22,7 +23,11 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
         }
 
         // Reconcile missed events and retry incomplete reads or writes.
-        await using var reconcile = new Timer(_ => refreshes.Writer.TryWrite(true));
+        await using var reconcile = new Timer(_ =>
+        {
+            refreshes.Writer.TryWrite(true);
+            writes.Writer.TryWrite(true);
+        });
         tasks.TaskCompleted += OnTaskCompleted;
         using var startup = lifetime.ApplicationStarted.Register(() =>
         {
@@ -31,17 +36,36 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
         });
         try
         {
-            await foreach (var signal in refreshes.Reader.ReadAllAsync(stoppingToken))
+            await Task.WhenAll(
+                ProcessAsync(refreshes.Reader, async token =>
+                {
+                    await groups.RefreshSnapshotAsync(token);
+                    writes.Writer.TryWrite(true);
+                }, "Could not update the Jellyfin Live TV channel group snapshot", stoppingToken),
+                ProcessAsync(writes.Reader, store.PersistAsync, "Could not save Jellyfin Live TV channel groups", stoppingToken));
+        }
+        finally
+        {
+            tasks.TaskCompleted -= OnTaskCompleted;
+        }
+    }
+
+    private async Task ProcessAsync(ChannelReader<bool> signals, Func<CancellationToken, Task> action,
+        string failureMessage, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await foreach (var signal in signals.ReadAllAsync(stoppingToken))
             {
                 // A filesystem call can block synchronously, even during an async snapshot save.
-                var refresh = Task.Run(() => groups.SaveRefreshSnapshotAsync(stoppingToken), stoppingToken);
+                var work = Task.Run(() => action(stoppingToken), stoppingToken);
                 try
                 {
-                    await refresh.WaitAsync(stoppingToken);
+                    await work.WaitAsync(stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
-                    _ = refresh.ContinueWith(failed => logger.LogDebug(failed.Exception, "Could not finish saving Live TV channel groups"),
+                    _ = work.ContinueWith(failed => logger.LogDebug(failed.Exception, "{Message}", failureMessage),
                         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                         TaskScheduler.Default);
                     break;
@@ -49,16 +73,12 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
                 catch (Exception ex)
                 {
                     if (!stoppingToken.IsCancellationRequested)
-                        logger.LogWarning(ex, "Could not update the Jellyfin Live TV channel group snapshot");
+                        logger.LogWarning(ex, "{Message}", failureMessage);
                 }
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-        }
-        finally
-        {
-            tasks.TaskCompleted -= OnTaskCompleted;
         }
     }
 }

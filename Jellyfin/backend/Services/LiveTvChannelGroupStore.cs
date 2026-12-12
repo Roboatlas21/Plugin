@@ -23,43 +23,58 @@ public sealed class LiveTvChannelGroupStore
 
     private readonly string _path;
     private readonly ILogger<LiveTvChannelGroupStore> _logger;
+    private readonly Func<string, string, CancellationToken, Task> _writeSnapshot;
     private readonly Lazy<Snapshot?> _fromDisk;
     private Snapshot? _current;
     private Snapshot? _pendingWrite;
 
     public LiveTvChannelGroupStore(string path, ILogger<LiveTvChannelGroupStore> logger)
+        : this(path, logger, WriteSnapshotAsync)
+    {
+    }
+
+    internal LiveTvChannelGroupStore(string path, ILogger<LiveTvChannelGroupStore> logger,
+        Func<string, string, CancellationToken, Task> writeSnapshot)
     {
         _path = path;
         _logger = logger;
+        _writeSnapshot = writeSnapshot;
         _fromDisk = new(() => AtomicFile.ReadWithRecovery(_path, json =>
         {
             var snapshot = JsonSerializer.Deserialize<Snapshot>(json);
-            return snapshot is { CompletedAt: > 0, Channels: not null } ? snapshot : null;
+            return snapshot is { CompletedAt: > 0, Channels: not null } &&
+                snapshot.Channels.Values.All(channel => channel?.Groups is not null) ? snapshot : null;
         }));
     }
 
     internal Snapshot? Current => Volatile.Read(ref _current) ?? _fromDisk.Value;
 
-    // The refresh worker is the only writer. Requests can read the published snapshot during disk I/O.
+    // The refresh loop publishes in memory and the persistence loop saves the latest pending snapshot.
     internal void Publish(Snapshot snapshot)
     {
-        _pendingWrite = snapshot;
         Volatile.Write(ref _current, snapshot);
+        Volatile.Write(ref _pendingWrite, snapshot);
     }
 
     internal async Task PersistAsync(CancellationToken token)
     {
-        if (_pendingWrite is not { } snapshot) return;
+        if (Volatile.Read(ref _pendingWrite) is not { } snapshot) return;
 
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            await AtomicFile.WriteAllTextAsync(_path, JsonSerializer.Serialize(snapshot), token);
-            _pendingWrite = null;
+            token.ThrowIfCancellationRequested();
+            await _writeSnapshot(_path, JsonSerializer.Serialize(snapshot), token);
+            Interlocked.CompareExchange(ref _pendingWrite, null, snapshot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning(ex, "Could not save Jellyfin Live TV channel groups");
         }
+    }
+
+    internal static Task WriteSnapshotAsync(string path, string json, CancellationToken token)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return AtomicFile.WriteAllTextAsync(path, json, token);
     }
 }

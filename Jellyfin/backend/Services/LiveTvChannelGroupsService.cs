@@ -54,7 +54,8 @@ public sealed class LiveTvChannelGroupsService(
         {
             if (!visibleIds.Contains(channel.Id)) continue;
 
-            var membership = snapshot.Find(channel.Id, channel.ExternalId, channel.Name);
+            // A display-name edit within the same completed import does not replace the station.
+            var membership = snapshot.Find(channel.Id, channel.ExternalId, channel.Name, allowRename: !partial);
             if (membership is null)
                 result.Partial = true;
             else if (membership.Groups.Length != 0)
@@ -369,8 +370,8 @@ public sealed class LiveTvChannelGroupsService(
     private sealed record Snapshot(GuideImportState Import, IReadOnlyDictionary<Guid, ChannelGroups> Channels,
         bool RetryM3u, bool RetryXtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles)
     {
-        internal ChannelGroups? Find(Guid id, string externalId, string name) =>
-            Channels.TryGetValue(id, out var channel) && channel.ExternalId == externalId && channel.Name == name
+        internal ChannelGroups? Find(Guid id, string externalId, string name, bool allowRename = false) =>
+            Channels.TryGetValue(id, out var channel) && channel.ExternalId == externalId && (allowRename || channel.Name == name)
                 ? channel : null;
     }
 

@@ -250,6 +250,20 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RenamingAChannelKeepsItsGroupsForTheCurrentImport()
+    {
+        using var service = Service(_ => [_m3u]);
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _m3u.Name = "Local News";
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _importState = TaskState.Running;
+        AssertPartial(service.GetLineup(_viewer, default));
+    }
+
+    [Fact]
     public async Task CompletedSnapshotServesTheGuideWithoutAnotherTunerRead()
     {
         _tunerReady = true;

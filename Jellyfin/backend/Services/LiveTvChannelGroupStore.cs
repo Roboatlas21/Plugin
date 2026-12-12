@@ -32,10 +32,11 @@ public sealed class LiveTvChannelGroupStore
 
     private readonly string _path;
     private readonly ILogger<LiveTvChannelGroupStore> _logger;
-    private readonly Func<string, string, CancellationToken, Task> _writeSnapshot;
+    private readonly Func<string, string, bool, CancellationToken, Task> _writeSnapshot;
     private readonly Lazy<Snapshot?> _fromDisk;
     private Snapshot? _current;
     private Snapshot? _pendingWrite;
+    private bool _preserveBackup;
 
     public LiveTvChannelGroupStore(string path, ILogger<LiveTvChannelGroupStore> logger)
         : this(path, logger, WriteSnapshotAsync)
@@ -43,7 +44,7 @@ public sealed class LiveTvChannelGroupStore
     }
 
     internal LiveTvChannelGroupStore(string path, ILogger<LiveTvChannelGroupStore> logger,
-        Func<string, string, CancellationToken, Task> writeSnapshot)
+        Func<string, string, bool, CancellationToken, Task> writeSnapshot)
     {
         _path = path;
         _logger = logger;
@@ -68,6 +69,7 @@ public sealed class LiveTvChannelGroupStore
 
         // A newer snapshot may have rejected the backup's groups. Keep the guide available while
         // the worker verifies them, without promoting the stale labels to the primary file.
+        _preserveBackup = true;
         return new(backup.CompletedAt, [], RetryM3u: true, RetryXtream: true) { FromDisk = true, StartedAt = backup.StartedAt };
     }
 
@@ -85,7 +87,8 @@ public sealed class LiveTvChannelGroupStore
         try
         {
             token.ThrowIfCancellationRequested();
-            await _writeSnapshot(_path, JsonSerializer.Serialize(snapshot), token);
+            await _writeSnapshot(_path, JsonSerializer.Serialize(snapshot), _preserveBackup, token);
+            _preserveBackup = false;
             Interlocked.CompareExchange(ref _pendingWrite, null, snapshot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -94,9 +97,9 @@ public sealed class LiveTvChannelGroupStore
         }
     }
 
-    internal static Task WriteSnapshotAsync(string path, string json, CancellationToken token)
+    internal static Task WriteSnapshotAsync(string path, string json, bool preserveBackup, CancellationToken token)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        return AtomicFile.WriteAllTextAsync(path, json, token);
+        return AtomicFile.WriteAllTextAsync(path, json, preserveBackup, token);
     }
 }

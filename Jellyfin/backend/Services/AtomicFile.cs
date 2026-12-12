@@ -46,7 +46,10 @@ public static class AtomicFile
     /// returned to the pool while the I/O runs. Callers that write large documents while holding a
     /// lock need this: blocking here holds their lock on a thread parked in the kernel.
     /// </summary>
-    public static async Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default)
+    public static Task WriteAllTextAsync(string path, string contents, CancellationToken cancellationToken = default)
+        => WriteAllTextAsync(path, contents, preserveBackup: false, cancellationToken);
+
+    internal static async Task WriteAllTextAsync(string path, string contents, bool preserveBackup, CancellationToken cancellationToken)
     {
         var tmp = TempPath(path);
         var bytes = Utf8NoBom.GetBytes(contents);
@@ -62,7 +65,11 @@ public static class AtomicFile
             await Task.Run(() => fs.Flush(flushToDisk: true), cancellationToken).ConfigureAwait(false);
         }
 
-        await Task.Run(() => ReplaceTarget(tmp, path), cancellationToken).ConfigureAwait(false);
+        await Task.Run(() =>
+        {
+            if (preserveBackup) File.Move(tmp, path, overwrite: true);
+            else ReplaceTarget(tmp, path);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Moves an already-flushed temp file over its target, keeping the previous copy as a .bak.</summary>

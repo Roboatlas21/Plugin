@@ -123,9 +123,14 @@ public sealed class LiveTvChannelGroupsService(
         CollectGroups(m3uConflicts, m3u, channelsByXtream[false], readM3u, isXtream: false);
         CollectGroups(xtreamConflicts, xtream, channelsByXtream[true], readXtream, isXtream: true);
 
+        // An adapter category failure looks like an ungrouped station. Probe once when all
+        // known Xtream labels disappear, while allowing a genuinely ungrouped lineup to settle.
+        var recheckXtreamCategories = xtream is { MissingTuner: false } && previous is not null &&
+            xtreamChannels.All(channel => memberships.TryGetValue(channel.Id, out var item) && item.Groups.Length == 0) &&
+            xtreamChannels.Any(channel => previous.Find(channel.Id, channel.ExternalId, channel.Name) is { Groups.Length: > 0 });
         var snapshot = new LiveTvChannelGroupStore.Snapshot(initial.CompletedAt, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
-            RetryXtream: xtreamChannels.Any() && (xtream is null || xtream.MissingTuner))
+            RetryXtream: recheckXtreamCategories || (xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)))
         {
             StartedAt = initial.StartedAt,
             Generation = initial.Generation
@@ -136,6 +141,7 @@ public sealed class LiveTvChannelGroupsService(
         {
             _m3uReader.PublishedConflicts = m3uConflicts;
             _xtreamReader.PublishedConflicts = xtreamConflicts;
+            if (recheckXtreamCategories) _refreshXtreamCache = true;
             if (changed) savedGroups.Publish(snapshot);
         });
     }
@@ -251,6 +257,7 @@ public sealed class LiveTvChannelGroupsService(
                         playlist: playlist, completePlaylist: completePlaylist);
             }
         }
+        result.CheckForMissingM3uStations();
     }
 
     private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, TaskResult? import, CancellationToken token)

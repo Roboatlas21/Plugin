@@ -51,6 +51,7 @@ namespace Moonfin.LiveTv
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
         private HashSet<string>? _recoveredPlaylistConflicts;
         private bool _conflictHistoryOverflow;
+        private bool _withholdUnobservedGroups;
         public bool MissingTuner { get; set; }
 
         // A conflict confined to one M3U playlist can recover when that playlist has a complete read.
@@ -102,6 +103,13 @@ namespace Moonfin.LiveTv
         internal bool HasUnobservedStations =>
             _visibleIds.Any(id => !_channels.ContainsKey(id) && !_ambiguous.ContainsKey(id));
 
+        internal void CheckForMissingM3uStations()
+        {
+            if (MissingTuner || !HasUnobservedStations) return;
+            MissingTuner = true;
+            _withholdUnobservedGroups = true;
+        }
+
         private bool HasExactGroups(string id) => !_incompleteGroups.Contains(id) &&
             _channels.TryGetValue(id, out var source) && source.ExternalId == id && source.CompletePlaylist;
 
@@ -116,10 +124,12 @@ namespace Moonfin.LiveTv
         internal string[]? GetVerifiedGroups(string? id) =>
             !string.IsNullOrEmpty(id) && IsVerified(id) ? _channels[id].Groups.OrderBy(group => group, StringComparer.Ordinal).ToArray() : null;
 
-        internal bool CanReusePreviousGroups(string id, string[] groups) =>
-            !_incompleteGroups.Contains(id) &&
-            (!_channels.TryGetValue(id, out var source) || source.CompletePlaylist ||
-                source.ExternalId != id || source.Groups.SetEquals(groups));
+        internal bool CanReusePreviousGroups(string id, string[] groups)
+        {
+            if (_incompleteGroups.Contains(id)) return false;
+            if (!_channels.TryGetValue(id, out var source)) return !_withholdUnobservedGroups;
+            return source.CompletePlaylist || source.ExternalId != id || source.Groups.SetEquals(groups);
+        }
 
         public void Add(string? hostId, string? externalId, IEnumerable<string>? labels, Guid? playlist = null,
             bool completePlaylist = true)

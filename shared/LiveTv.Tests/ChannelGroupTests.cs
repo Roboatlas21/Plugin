@@ -41,6 +41,51 @@ public class ChannelGroupTests
         Assert.Empty(known);
     }
 
+    [Theory]
+    [InlineData(true, 0, true)]
+    [InlineData(false, 2, true)]
+    [InlineData(false, 1, false)]
+    public void RecoveredPlaylistGroupsStayVerifiedAcrossPartialRetries(bool alreadyOverflowing, int newConflicts, bool expectedOverflow)
+    {
+        const string station = "m3u_news";
+        const int historyLimit = 1;
+        var playlist = Guid.NewGuid();
+        var conflicts = Enumerable.Range(0, newConflicts).Select(i => $"m3u_conflict_{i}").ToArray();
+        var known = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase) { [station] = playlist };
+
+        ChannelGroupSnapshot Read(bool completePlaylist = true, bool missingTuner = true)
+        {
+            var snapshot = new ChannelGroupSnapshot([station, .. conflicts]) { MissingTuner = missingTuner };
+            snapshot.Add("first", station, ["News"], playlist, completePlaylist);
+            foreach (var id in conflicts)
+            {
+                snapshot.Add("first", id, ["News"], playlist);
+                snapshot.Add("second", id, ["Sports"], playlist);
+            }
+            return snapshot;
+        }
+
+        var first = Read();
+        var overflow = first.UpdateConflicts(known, alreadyOverflowing, historyLimit);
+        Assert.Equal(expectedOverflow, overflow);
+        Assert.Equal(["News"], Assert.IsType<string[]>(first.GetVerifiedGroups(station)));
+
+        var retry = Read();
+        Assert.Equal(overflow, retry.UpdateConflicts(known, overflow, historyLimit));
+        Assert.Equal(["News"], Assert.IsType<string[]>(retry.GetVerifiedGroups(station)));
+        Assert.Equal(overflow, known.ContainsKey(station));
+        Assert.Single(known);
+
+        var incomplete = Read(completePlaylist: false);
+        incomplete.UpdateConflicts(known, overflow, historyLimit);
+        Assert.Null(incomplete.GetVerifiedGroups(station));
+
+        var complete = Read(missingTuner: false);
+        complete.UpdateConflicts(known, overflow, historyLimit);
+        Assert.Equal(["News"], Assert.IsType<string[]>(complete.GetVerifiedGroups(station)));
+        Assert.DoesNotContain(station, known.Keys);
+    }
+
     [Fact]
     public async Task AReadFromAnOutdatedRefreshDiscardsGroupsAndConflicts()
     {

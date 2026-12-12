@@ -58,6 +58,7 @@ namespace Moonfin.LiveTv
         public bool UpdateConflicts(IDictionary<string, Guid?> known, bool overflow = false, int limit = MaxTrackedConflicts)
         {
             var knownCount = known.Count;
+            HashSet<string>? recovered = null;
             if (knownCount != 0)
             {
                 foreach (var id in _visibleIds)
@@ -65,10 +66,15 @@ namespace Moonfin.LiveTv
                     if (!known.TryGetValue(id, out var playlist)) continue;
                     if (IsVerified(id) && (!MissingTuner || (playlist != null && playlist == _channels[id].Playlist)))
                     {
-                        known.Remove(id);
-                        knownCount--;
                         if (MissingTuner)
-                            (_recoveredPlaylistConflicts ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(id);
+                        {
+                            (recovered ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(id);
+                        }
+                        else
+                        {
+                            known.Remove(id);
+                            knownCount--;
+                        }
                     }
                     else
                     {
@@ -77,6 +83,13 @@ namespace Moonfin.LiveTv
                         _ambiguous.TryAdd(id, playlist);
                     }
                 }
+            }
+            // A later partial read needs the same playlist evidence if the history is over capacity.
+            if (recovered != null && !overflow &&
+                _ambiguous.Keys.Count(id => !known.ContainsKey(id)) <= (long)limit - knownCount + recovered.Count)
+            {
+                foreach (var id in recovered) known.Remove(id);
+                knownCount -= recovered.Count;
             }
             foreach (var (id, playlist) in _ambiguous)
             {
@@ -91,6 +104,7 @@ namespace Moonfin.LiveTv
                 }
                 else overflow = true;
             }
+            _recoveredPlaylistConflicts = recovered;
             _conflictHistoryOverflow = overflow;
             return overflow;
         }

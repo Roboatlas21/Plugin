@@ -760,7 +760,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             entered.TrySetResult();
             try
             {
-                Assert.True(release.Task.Wait(TimeSpan.FromSeconds(15)));
+                release.Task.GetAwaiter().GetResult();
                 return [_m3u];
             }
             finally
@@ -781,6 +781,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             started.Cancel();
             await entered.Task.WaitAsync(limit);
             await worker.StopAsync(default).WaitAsync(limit);
+            Assert.False(leftGate.Task.IsCompleted);
             Assert.Equal(existingListeners, _taskCompleted);
         }
         finally
@@ -1040,7 +1041,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         {
             resume.TrySetResult();
             // Observe a request failure without masking an exception from the refresh setup.
-            await ((Task)request).WaitAsync(limit).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await ((Task)request).WaitAsync(limit).ConfigureAwait(
+                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         }
 
         AssertPartial(await request.WaitAsync(limit), (_m3u, "Sports"));

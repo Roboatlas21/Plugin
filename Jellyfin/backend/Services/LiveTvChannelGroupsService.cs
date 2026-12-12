@@ -38,18 +38,17 @@ public sealed class LiveTvChannelGroupsService(
         var snapshot = _published;
         if (snapshot is null) return null;
 
-        var initial = _guideImport.State();
+        var initialImport = snapshot.Import;
+        var settled = _guideImport.IsSettled(initialImport);
         var query = new LiveTvChannelQuery { UserId = userId, AddCurrentProgram = false };
         var options = new DtoOptions(false) { EnableImages = true, EnableUserData = true, AddCurrentProgram = false };
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
         var lineup = GetVisibleChannelDtos(visible, options, userId);
-        var final = _guideImport.State();
-        var settled = initial.Ready && final == initial;
 
         // The worker decides which memberships are safe to publish. Use the latest published
         // snapshot for the whole join, even if a new one arrived during the lineup lookup.
         snapshot = _published ?? snapshot;
-        var partial = !settled || !initial.Successful || snapshot.Import != initial;
+        var partial = !settled || snapshot.Import != initialImport || !_guideImport.IsSettled(initialImport);
         if (lineup.Count == 0 && partial) return null;
         var result = new ChannelGroupResult { Partial = partial };
         var visibleIds = lineup.Select(channel => channel.Id).ToHashSet();
@@ -402,7 +401,7 @@ public sealed class LiveTvChannelGroupsService(
                 ? channel : null;
     }
 
-    private readonly record struct GuideImportState(long Generation, long CompletedAt, bool Ready, bool Successful, long StartedAt = 0)
+    private sealed record GuideImportState(long Generation, long CompletedAt, bool Ready, bool Successful, long StartedAt = 0)
     {
         public bool HasValidTimeWindow => StartedAt > 0 && StartedAt <= CompletedAt;
     }
@@ -415,6 +414,7 @@ public sealed class LiveTvChannelGroupsService(
         private TaskResult? _previousResult;
         private bool _previousResultKnown;
         private TaskResult? _completionEventResult;
+        private volatile GuideImportState? _observed;
 
         public GuideImportTracker(ITaskManager tasks)
         {
@@ -423,21 +423,30 @@ public sealed class LiveTvChannelGroupsService(
             tasks.TaskCompleted += OnTaskCompleted;
         }
 
+        private IScheduledTaskWorker? FindGuideTask() =>
+            _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == RefreshGuideTaskKey);
+
+        // Jellyfin can hold its history lock during a disk write. The viewer uses the worker's
+        // last observation and the task's live state without taking either history lock.
+        public bool IsSettled(GuideImportState published) =>
+            _observed == published && Volatile.Read(ref _generation) == published.Generation &&
+            FindGuideTask()?.State == TaskState.Idle;
+
         public GuideImportState State()
         {
             lock (_lock)
             {
-                var import = _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == RefreshGuideTaskKey);
-                if (import == null) return new(_generation, 0, true, false);
+                var import = FindGuideTask();
+                if (import == null) return _observed = new(_generation, 0, true, false);
                 var idle = import.State == TaskState.Idle;
-                if (!TryReadResult(import, out var result)) return new(_generation, 0, false, false);
+                if (!TryReadResult(import, out var result)) return _observed = new(_generation, 0, false, false);
 
                 // Jellyfin replaces the previous result object before writing history and raising
                 // TaskCompleted. Use that identity through the idle gap, even if the write fails.
                 var finished = _generation == 0 || (result != null && (_previousResultKnown
                     ? !ReferenceEquals(result, _previousResult)
                     : ReferenceEquals(result, _completionEventResult)));
-                return new(_generation, result?.EndTimeUtc.Ticks ?? 0, idle && finished,
+                return _observed = new(_generation, result?.EndTimeUtc.Ticks ?? 0, idle && finished,
                     result?.Status == TaskCompletionStatus.Completed, result?.StartTimeUtc.Ticks ?? 0);
             }
         }
@@ -455,7 +464,7 @@ public sealed class LiveTvChannelGroupsService(
             if (args.Argument.ScheduledTask.Key != RefreshGuideTaskKey) return;
             lock (_lock)
             {
-                _generation++;
+                Interlocked.Increment(ref _generation);
                 _previousResultKnown = TryReadResult(args.Argument, out _previousResult);
                 _completionEventResult = null;
             }

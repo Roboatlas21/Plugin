@@ -448,6 +448,30 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StartupPublishesReverifiedGroupsWithoutRewritingAnUnchangedSnapshot()
+    {
+        var unavailable = Channel("m3u_unavailable");
+        using (var firstServer = Service(_ => [_m3u, unavailable], configuredTuners: SeparatePlaylists()))
+        {
+            await firstServer.RefreshSnapshotAsync(default);
+            AssertPartial(firstServer.GetLineup(_viewer, default), (_m3u, "News"));
+            await _store!.PersistAsync(default);
+        }
+
+        var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+        File.SetLastWriteTimeUtc(path, _start);
+        var writtenAt = File.GetLastWriteTimeUtc(path);
+        using var restarted = Service(_ => [_m3u, unavailable], configuredTuners: SeparatePlaylists());
+        AssertPartial(restarted.GetLineup(_viewer, default));
+
+        await restarted.RefreshSnapshotAsync(default);
+        await _store!.PersistAsync(default);
+
+        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"));
+        Assert.Equal(writtenAt, File.GetLastWriteTimeUtc(path));
+    }
+
+    [Fact]
     public async Task WorkerSavesCompletedRefreshesAndKeepsGroupsAfterFailure()
     {
         using var service = Service(_ => [_m3u]);

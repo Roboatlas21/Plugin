@@ -74,10 +74,10 @@ public sealed class LiveTvChannelGroupStore
     }
 
     // The refresh loop publishes in memory and the persistence loop saves the latest pending snapshot.
-    internal void Publish(Snapshot snapshot)
+    internal void Publish(Snapshot snapshot, bool persist)
     {
         Volatile.Write(ref _current, snapshot);
-        Volatile.Write(ref _pendingWrite, snapshot);
+        if (persist) Volatile.Write(ref _pendingWrite, snapshot);
     }
 
     internal async Task PersistAsync(CancellationToken token)

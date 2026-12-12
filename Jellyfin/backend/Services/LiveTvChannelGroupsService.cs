@@ -142,7 +142,8 @@ public sealed class LiveTvChannelGroupsService(
             _m3uReader.PublishedConflicts = m3uConflicts;
             _xtreamReader.PublishedConflicts = xtreamConflicts;
             if (recheckXtreamCategories) _refreshXtreamCache = true;
-            if (changed) savedGroups.Publish(snapshot);
+            // A reverified snapshot can be published without rewriting identical disk content.
+            if (changed || sameImport is { FromDisk: true }) savedGroups.Publish(snapshot, persist: changed);
         });
     }
 

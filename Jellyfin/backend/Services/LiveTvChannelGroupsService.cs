@@ -105,12 +105,13 @@ public sealed class LiveTvChannelGroupsService(
         {
             foreach (var channel in channels)
             {
-                var groups = snapshot?.GetVerifiedGroups(channel.ExternalId);
+                Guid? playlist = null;
+                var groups = snapshot?.GetVerifiedGroups(channel.ExternalId, out playlist);
                 if (groups is not null)
-                    memberships[channel.Id] = new(channel.ExternalId, channel.Name, groups);
+                    memberships[channel.Id] = new(channel.ExternalId, channel.Name, groups, playlist);
                 else if (previous?.Find(channel.Id, channel.ExternalId, channel.Name) is { } saved &&
                     (!read || (snapshot != null && conflicts.CanReusePreviousGroups(channel.ExternalId) &&
-                    snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups))))
+                    snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups, saved.Playlist))))
                     memberships[channel.Id] = saved;
             }
         }
@@ -237,6 +238,8 @@ public sealed class LiveTvChannelGroupsService(
             // Keep conflict history bounded independently of playlist URL length.
             Guid? playlist = sources.Key == null ? null
                 : new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(sources.Key)).AsSpan(0, 16));
+            if (completePlaylist && playlist is { } playlistId) result.MarkPlaylistComplete(playlistId);
+
             foreach (var (hostId, channels) in caches)
             {
                 if (caches.Count == 1)
@@ -360,7 +363,7 @@ public sealed class LiveTvChannelGroupsService(
 
     public void Dispose() => _guideImport.Dispose();
 
-    private sealed record ChannelGroups(string ExternalId, string Name, string[] Groups);
+    private sealed record ChannelGroups(string ExternalId, string Name, string[] Groups, Guid? Playlist);
 
     private sealed record Snapshot(GuideImportState Import, IReadOnlyDictionary<Guid, ChannelGroups> Channels,
         bool RetryM3u, bool RetryXtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles)

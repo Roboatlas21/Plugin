@@ -562,6 +562,27 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task MissingPlaylistDoesNotRestoreGroupsForAStationAbsentFromAReadablePlaylist()
+    {
+        var other = Channel("m3u_other");
+        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists());
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(1));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        var readablePath = Path.Combine(_cache.FullName, "first_channels");
+        await File.WriteAllTextAsync(readablePath, "[]");
+        File.SetLastWriteTimeUtc(readablePath, _start.AddMinutes(6));
+        File.Delete(Path.Combine(_cache.FullName, "second_channels"));
+
+        await service.RefreshSnapshotAsync(default);
+
+        AssertPartial(service.GetLineup(_viewer, default), (other, "Movies"));
+    }
+
+    [Fact]
     public async Task ReconciliationRetriesAReadableM3uCacheMissingAnImportedStation()
     {
         using var service = Service(_ => [_m3u]);

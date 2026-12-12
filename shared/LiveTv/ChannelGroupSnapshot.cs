@@ -49,6 +49,7 @@ namespace Moonfin.LiveTv
         private readonly Dictionary<string, Source> _channels = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Guid?> _ambiguous = new Dictionary<string, Guid?>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _incompleteGroups = new HashSet<string>(StringComparer.Ordinal);
+        private HashSet<Guid>? _completePlaylists;
         private HashSet<string>? _recoveredPlaylistConflicts;
         private bool _conflictHistoryOverflow;
         private bool _withholdUnobservedGroups;
@@ -117,6 +118,9 @@ namespace Moonfin.LiveTv
         internal bool HasUnobservedStations =>
             _visibleIds.Any(id => !_channels.ContainsKey(id) && !_ambiguous.ContainsKey(id));
 
+        internal void MarkPlaylistComplete(Guid playlist) =>
+            (_completePlaylists ??= new HashSet<Guid>()).Add(playlist);
+
         internal void CheckForMissingM3uStations()
         {
             if (MissingTuner || !HasUnobservedStations) return;
@@ -135,13 +139,22 @@ namespace Moonfin.LiveTv
 
         private bool IsVerified(string id) => !IsAmbiguous(id) && HasExactGroups(id);
 
-        internal string[]? GetVerifiedGroups(string? id) =>
-            !string.IsNullOrEmpty(id) && IsVerified(id) ? _channels[id].Groups.OrderBy(group => group, StringComparer.Ordinal).ToArray() : null;
+        internal string[]? GetVerifiedGroups(string? id) => GetVerifiedGroups(id, out _);
 
-        internal bool CanReusePreviousGroups(string id, string[] groups)
+        internal string[]? GetVerifiedGroups(string? id, out Guid? playlist)
+        {
+            playlist = null;
+            if (string.IsNullOrEmpty(id) || !IsVerified(id)) return null;
+            var source = _channels[id];
+            playlist = source.Playlist;
+            return source.Groups.OrderBy(group => group, StringComparer.Ordinal).ToArray();
+        }
+
+        internal bool CanReusePreviousGroups(string id, string[] groups, Guid? playlist)
         {
             if (_incompleteGroups.Contains(id)) return false;
-            if (!_channels.TryGetValue(id, out var source)) return !_withholdUnobservedGroups;
+            if (!_channels.TryGetValue(id, out var source))
+                return !_withholdUnobservedGroups && (playlist == null || _completePlaylists?.Contains(playlist.Value) != true);
             return source.CompletePlaylist || source.ExternalId != id || source.Groups.SetEquals(groups);
         }
 

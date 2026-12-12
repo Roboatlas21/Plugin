@@ -553,14 +553,28 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReconciliationProbesAnInitiallyUngroupedXtreamLineupOnce(bool categoriesRecover)
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task ReconciliationProbesAnInitiallyUngroupedXtreamLineupOnce(bool hadM3uLineup, bool categoriesRecover)
     {
         var m3uReads = 0;
         _tunerReady = true;
         _readyXtreamChannels = [new() { Id = _native.ExternalId, TunerHostId = "native" }];
-        using var service = Service(_ => [_m3u, _native], onReadM3u: () => Interlocked.Increment(ref m3uReads));
+        var hasXtream = !hadM3uLineup;
+        using var service = Service(_ => hasXtream ? [_m3u, _native] : [_m3u],
+            onReadM3u: () => Interlocked.Increment(ref m3uReads));
+        if (hadM3uLineup)
+        {
+            await service.RefreshSnapshotAsync(default);
+            AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+            Assert.Equal(0, _calls);
+            _import.StartTimeUtc = _import.EndTimeUtc;
+            _import.EndTimeUtc = _start.AddMinutes(10);
+            WriteCache("News", 6);
+            hasXtream = true;
+        }
 
         await service.RefreshSnapshotAsync(default);
         Assert.True(_lastXtreamReadUsedCache);
@@ -572,7 +586,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
         Assert.Equal(2, _calls);
         Assert.False(_lastXtreamReadUsedCache);
-        Assert.Equal(1, m3uReads);
+        Assert.Equal(hadM3uLineup ? 2 : 1, m3uReads);
         if (categoriesRecover)
             AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "Sports"));
         else

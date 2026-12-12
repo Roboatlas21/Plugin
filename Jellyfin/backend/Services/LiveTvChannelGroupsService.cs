@@ -21,6 +21,7 @@ public sealed class LiveTvChannelGroupsService(
     IDtoService dtos) : IDisposable
 {
     internal const string RefreshGuideTaskKey = "RefreshGuide";
+    private static readonly TimeSpan DefaultTunerReadTimeout = TimeSpan.FromSeconds(30);
     // The refresh worker reads each tuner type independently and tracks its channel ID conflicts.
     private readonly ChannelGroupReader _m3uReader = new();
     private readonly ChannelGroupReader _xtreamReader = new();
@@ -28,7 +29,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly HashSet<string> _warnedM3uCacheFailures = new(StringComparer.Ordinal);
     private volatile Snapshot? _published;
     private bool _refreshXtreamCache;
-    internal TimeSpan TunerReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
+    internal TimeSpan XtreamReadTimeout { get; init; } = DefaultTunerReadTimeout;
 
     internal ChannelGroupResult? GetLineup(Guid userId, CancellationToken token)
     {
@@ -146,11 +147,11 @@ public sealed class LiveTvChannelGroupsService(
             IReadOnlyDictionary<string, M3uFile>? previousM3uFiles, Func<bool> importCurrent, CancellationToken token)
     {
         async Task<ChannelGroupSnapshot?> ReadGroupsAsync(ChannelGroupReader reader, IEnumerable<LiveTvChannel> channels,
-            Func<ChannelGroupSnapshot, CancellationToken, Task> read)
+            TimeSpan timeout, Func<ChannelGroupSnapshot, CancellationToken, Task> read)
         {
             if (!channels.Any()) return null;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TunerReadTimeout);
+            deadline.CancelAfter(timeout);
             var sourceRead = reader.ReadAsync(channels.Select(c => c.ExternalId), importCurrent, read, deadline.Token);
             try
             {
@@ -174,9 +175,9 @@ public sealed class LiveTvChannelGroupsService(
 
         // Cache opens and JSON deserialization can block synchronously. Run them alongside Xtream.
         var m3uFiles = new Dictionary<string, M3uFile>(StringComparer.Ordinal);
-        var m3uRead = ReadGroupsAsync(_m3uReader, m3uChannels,
+        var m3uRead = ReadGroupsAsync(_m3uReader, m3uChannels, DefaultTunerReadTimeout,
             (snapshot, sourceToken) => Task.Run(() => ReadM3uAsync(snapshot, previousM3uFiles, m3uFiles, sourceToken), sourceToken));
-        var xtreamRead = ReadGroupsAsync(_xtreamReader, xtreamChannels,
+        var xtreamRead = ReadGroupsAsync(_xtreamReader, xtreamChannels, XtreamReadTimeout,
             (snapshot, sourceToken) => ReadXtreamAsync(snapshot, importCurrent, sourceToken));
         await Task.WhenAll(m3uRead, xtreamRead);
         var m3u = await m3uRead;

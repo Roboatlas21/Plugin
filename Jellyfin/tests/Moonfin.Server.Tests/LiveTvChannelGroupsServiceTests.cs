@@ -101,7 +101,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
-        ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? tunerReadTimeout = null, Action? onReadImport = null)
+        ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? xtreamReadTimeout = null, Action? onReadImport = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -158,7 +158,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
                 return ((IReadOnlyList<BaseItem>)args![0]!)
                     .Where(item => includeInDtos?.Invoke(item) ?? true)
                     .Select(item => new BaseItemDto { Id = item.Id, Name = item.ExternalId }).ToArray();
-            })) { TunerReadTimeout = tunerReadTimeout ?? TimeSpan.FromSeconds(30) };
+            })) { XtreamReadTimeout = xtreamReadTimeout ?? TimeSpan.FromSeconds(30) };
     }
 
     private LiveTvChannelGroupsController Controller(LiveTvChannelGroupsService service)
@@ -657,7 +657,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     public async Task ATimedOutSourceCannotCarryForwardItsOldGroups()
     {
         _tunerReady = true;
-        using var service = Service(_ => [_m3u, _native], tunerReadTimeout: TimeSpan.FromSeconds(1));
+        using var service = Service(_ => [_m3u, _native], xtreamReadTimeout: TimeSpan.FromSeconds(1));
         await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
 
@@ -1047,9 +1047,9 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             _started.Task.WaitAsync(limit).GetAwaiter().GetResult();
         });
 
+        var refresh = service.RefreshSnapshotAsync(default);
         try
         {
-            var refresh = service.RefreshSnapshotAsync(default);
             await Task.WhenAll(m3uStarted.Task, _started.Task).WaitAsync(limit);
             _pending.SetResult(Stations("New"));
 
@@ -1060,6 +1060,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         {
             _started.TrySetResult();
             _pending.TrySetResult([]);
+            await refresh.WaitAsync(limit);
         }
     }
 

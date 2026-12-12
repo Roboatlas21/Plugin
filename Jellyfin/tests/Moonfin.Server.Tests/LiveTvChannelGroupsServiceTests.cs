@@ -263,6 +263,36 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertPartial(service.GetLineup(_viewer, default));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciliationKeepsGroupsForARenamedM3uStation(bool retryM3u)
+    {
+        var other = Channel("m3u_other");
+        var m3uReads = 0;
+        _tunerReady = true;
+        _readyXtreamChannels = [];
+        using var service = Service(_ => retryM3u ? [_m3u, _native, other] : [_m3u, _native],
+            configuredTuners: retryM3u ? SeparatePlaylists() : null,
+            onReadM3u: () => Interlocked.Increment(ref m3uReads));
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _m3u.Name = "Local News";
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+        _readyXtreamChannels = Stations("Sports");
+        if (retryM3u) File.Delete(Path.Combine(_cache.FullName, "first_channels"));
+
+        await service.RefreshSnapshotAsync(default);
+
+        var lineup = service.GetLineup(_viewer, default);
+        if (retryM3u)
+            AssertPartial(lineup, (_m3u, "News"), (_native, "Sports"));
+        else
+            AssertComplete(lineup, (_m3u, "News"), (_native, "Sports"));
+        Assert.Equal(retryM3u ? 2 : 1, m3uReads);
+    }
+
     [Fact]
     public async Task CompletedSnapshotServesTheGuideWithoutAnotherTunerRead()
     {

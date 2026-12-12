@@ -397,6 +397,89 @@ public class LiveTvChannelGroupsServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciliationRetriesOnlyTheIncompleteTunerRead(bool failedM3u)
+    {
+        var m3uReads = 0;
+        using var service = Service(_ => [_m3u, _native], onReadM3u: () => Interlocked.Increment(ref m3uReads));
+        if (failedM3u)
+        {
+            _tunerReady = true;
+            WriteCache("News", 6);
+        }
+        else
+        {
+            _pending.SetException(new IOException("The Xtream tuner is temporarily unavailable"));
+        }
+
+        await service.SaveRefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), failedM3u ? (_native, "New") : (_m3u, "News"));
+
+        _tunerReady = true;
+        if (failedM3u) WriteCache("News", 1);
+        await service.SaveRefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
+
+        await service.SaveRefreshSnapshotAsync(default);
+        Assert.Equal(failedM3u ? 2 : 1, m3uReads);
+        Assert.Equal(failedM3u ? 1 : 2, _calls);
+    }
+
+    [Fact]
+    public async Task ReconciliationRetriesFailedPersistenceWithoutReadingTuners()
+    {
+        var m3uReads = 0;
+        using var service = Service(_ => [_m3u], onReadM3u: () => Interlocked.Increment(ref m3uReads));
+        var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+        var blockedWrite = Directory.CreateDirectory(path + ".tmp");
+
+        await service.SaveRefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+        Assert.False(File.Exists(path));
+        blockedWrite.Delete();
+
+        await service.SaveRefreshSnapshotAsync(default);
+        var afterRestart = new LiveTvChannelGroupStore(path, new NoOpLogger<LiveTvChannelGroupStore>());
+        var restored = afterRestart.Current;
+        Assert.NotNull(restored);
+        Assert.Equal(["News"], restored.Channels[_m3u.Id].Groups);
+        Assert.Equal(1, m3uReads);
+    }
+
+    [Fact]
+    public async Task WorkerStopsWhileARefreshIsBlocked()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var limit = TimeSpan.FromSeconds(5);
+        using var service = Service(_ =>
+        {
+            entered.TrySetResult();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
+            return [_m3u];
+        });
+        using var started = new CancellationTokenSource();
+        var lifetime = RecordingHostProxy.Create<IHostApplicationLifetime>((method, _) => method.Name == "get_ApplicationStarted"
+            ? started.Token : CancellationToken.None);
+        using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _tasks!, lifetime,
+            new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>());
+
+        await worker.StartAsync(default);
+        try
+        {
+            started.Cancel();
+            await entered.Task.WaitAsync(limit);
+            await worker.StopAsync(default).WaitAsync(limit);
+            Assert.Null(_taskCompleted);
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Theory]
     [InlineData(TaskCompletionStatus.Failed)]
     [InlineData(TaskCompletionStatus.Cancelled)]
     public async Task EmptyLineupAfterAnUnsuccessfulRefreshReturns503(TaskCompletionStatus status)

@@ -7,7 +7,8 @@ public sealed class LiveTvChannelGroupStore
 {
     internal sealed record Channel(string ExternalId, string Name, string[] Groups);
 
-    internal sealed record Snapshot(long CompletedAt, Dictionary<Guid, Channel> Channels)
+    internal sealed record Snapshot(long CompletedAt, Dictionary<Guid, Channel> Channels,
+        bool RetryM3u = false, bool RetryXtream = false)
     {
         internal Channel? Find(Guid id, string externalId, string name) =>
             Channels.TryGetValue(id, out var channel) && channel != null && channel.ExternalId == externalId &&
@@ -18,6 +19,7 @@ public sealed class LiveTvChannelGroupStore
     private readonly ILogger<LiveTvChannelGroupStore> _logger;
     private readonly Lazy<Snapshot?> _fromDisk;
     private Snapshot? _current;
+    private Snapshot? _pendingWrite;
 
     public LiveTvChannelGroupStore(string path, ILogger<LiveTvChannelGroupStore> logger)
     {
@@ -32,19 +34,26 @@ public sealed class LiveTvChannelGroupStore
 
     internal Snapshot? Current => Volatile.Read(ref _current) ?? _fromDisk.Value;
 
-    // The refresh worker is the only writer. Requests can keep reading the old immutable snapshot.
-    internal async Task SaveAsync(Snapshot snapshot, CancellationToken token)
+    // The refresh worker is the only writer. Requests can read the published snapshot during disk I/O.
+    internal void Publish(Snapshot snapshot)
     {
+        _pendingWrite = snapshot;
+        Volatile.Write(ref _current, snapshot);
+    }
+
+    internal async Task PersistAsync(CancellationToken token)
+    {
+        if (_pendingWrite is not { } snapshot) return;
+
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             await AtomicFile.WriteAllTextAsync(_path, JsonSerializer.Serialize(snapshot), token);
+            _pendingWrite = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning(ex, "Could not save Jellyfin Live TV channel groups");
         }
-
-        Volatile.Write(ref _current, snapshot);
     }
 }

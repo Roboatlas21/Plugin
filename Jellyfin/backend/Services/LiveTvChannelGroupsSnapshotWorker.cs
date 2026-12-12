@@ -21,7 +21,7 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
                 refreshes.Writer.TryWrite(true);
         }
 
-        // Check for a missed completion event or a temporary error building the snapshot.
+        // Reconcile missed events and retry incomplete reads or writes.
         await using var reconcile = new Timer(_ => refreshes.Writer.TryWrite(true));
         tasks.TaskCompleted += OnTaskCompleted;
         using var startup = lifetime.ApplicationStarted.Register(() =>
@@ -31,15 +31,25 @@ public sealed class LiveTvChannelGroupsSnapshotWorker(LiveTvChannelGroupsService
         });
         try
         {
-            await foreach (var _ in refreshes.Reader.ReadAllAsync(stoppingToken))
+            await foreach (var signal in refreshes.Reader.ReadAllAsync(stoppingToken))
             {
+                // A filesystem call can block synchronously, even during an async snapshot save.
+                var refresh = Task.Run(() => groups.SaveRefreshSnapshotAsync(stoppingToken), stoppingToken);
                 try
                 {
-                    await groups.SaveRefreshSnapshotAsync(stoppingToken);
+                    await refresh.WaitAsync(stoppingToken);
                 }
-                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
-                    logger.LogWarning(ex, "Could not update the Jellyfin Live TV channel group snapshot");
+                    _ = refresh.ContinueWith(failed => logger.LogDebug(failed.Exception, "Could not finish saving Live TV channel groups"),
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    if (!stoppingToken.IsCancellationRequested)
+                        logger.LogWarning(ex, "Could not update the Jellyfin Live TV channel group snapshot");
                 }
             }
         }

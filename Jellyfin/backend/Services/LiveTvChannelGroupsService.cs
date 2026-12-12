@@ -125,11 +125,12 @@ public sealed class LiveTvChannelGroupsService(
         CollectGroups(m3uConflicts, m3u, channelsByXtream[false], readM3u);
         CollectGroups(xtreamConflicts, xtream, channelsByXtream[true], readXtream);
 
-        // An adapter category failure looks like an ungrouped station. Probe once when all
-        // known Xtream labels disappear, while allowing a genuinely ungrouped lineup to settle.
-        var recheckXtreamCategories = xtream is { MissingTuner: false } && previous is not null &&
+        // An adapter category failure looks like an ungrouped station. Probe once on startup
+        // or when all known Xtream labels disappear, then allow an ungrouped lineup to settle.
+        var recheckXtreamCategories = xtream is { MissingTuner: false } &&
             xtreamChannels.All(channel => memberships.TryGetValue(channel.Id, out var item) && item.Groups.Length == 0) &&
-            xtreamChannels.Any(channel => previous.Find(channel.Id, channel.ExternalId, channel.Name) is { Groups.Length: > 0 });
+            (previous is null || xtreamChannels.Any(channel =>
+                previous.Find(channel.Id, channel.ExternalId, channel.Name) is { Groups.Length: > 0 }));
         var snapshot = new Snapshot(initial, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
             RetryXtream: recheckXtreamCategories || (xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)),

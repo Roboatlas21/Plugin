@@ -107,15 +107,16 @@ public sealed class LiveTvChannelGroupsService(
         {
             foreach (var channel in channels)
             {
+                var name = channel.Name;
                 Guid? playlist = null;
                 var groups = snapshot?.GetVerifiedGroups(channel.ExternalId, out playlist);
                 if (groups is not null)
-                    memberships[channel.Id] = new(channel.ExternalId, channel.Name, groups, playlist);
-                else if (previous?.Find(channel.Id, channel.ExternalId, channel.Name,
+                    memberships[channel.Id] = new(channel.ExternalId, name, groups, playlist);
+                else if (previous?.Find(channel.Id, channel.ExternalId, name,
                     allowRename: sameImport is not null) is { } saved &&
                     (!read || (snapshot != null && conflicts.CanReusePreviousGroups(channel.ExternalId) &&
                     snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups, saved.Playlist))))
-                    memberships[channel.Id] = saved;
+                    memberships[channel.Id] = saved.Name == name ? saved : saved with { Name = name };
             }
         }
 

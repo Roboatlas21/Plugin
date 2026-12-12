@@ -294,6 +294,33 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARenameAcceptedDuringARetryStillMatchesTheNextImport()
+    {
+        _tunerReady = true;
+        _readyXtreamChannels = [];
+        using var service = Service(_ => [_m3u, _native]);
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _m3u.Name = "Local News";
+        _readyXtreamChannels = Stations("Sports");
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "Sports"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        File.Delete(Path.Combine(_cache.FullName, "first_channels"));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "Sports"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(15);
+        _m3u.Name = "A different station";
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_native, "Sports"));
+    }
+
+    [Fact]
     public async Task CompletedSnapshotServesTheGuideWithoutAnotherTunerRead()
     {
         _tunerReady = true;

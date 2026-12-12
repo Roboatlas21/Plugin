@@ -11,6 +11,9 @@ public sealed class LiveTvChannelGroupStore
         bool RetryM3u = false, bool RetryXtream = false)
     {
         internal bool FromDisk { get; init; }
+        internal long Generation { get; init; }
+
+        internal bool CanUsePreviousGroups(bool xtream) => !FromDisk || !(xtream ? RetryXtream : RetryM3u);
 
         internal Channel? Find(Guid id, string externalId, string name) =>
             Channels.TryGetValue(id, out var channel) && channel != null && channel.ExternalId == externalId &&

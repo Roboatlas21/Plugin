@@ -373,6 +373,49 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StartupDoesNotServeDiskGroupsAfterAnUnknownFailedImport()
+    {
+        using (var firstServer = Service(_ => [_m3u]))
+        {
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store!.PersistAsync(default);
+            AssertComplete(firstServer.GetLineup(_viewer, default), (_m3u, "News"));
+        }
+
+        using var restarted = Service(_ => [_m3u]);
+        _import.StartTimeUtc = _start.AddMinutes(10);
+        _import.EndTimeUtc = _start.AddMinutes(15);
+        _import.Status = TaskCompletionStatus.Failed;
+
+        var response = Assert.IsType<OkObjectResult>(Controller(restarted).Get(default));
+        AssertPartial(Assert.IsType<ChannelGroupResult>(response.Value));
+    }
+
+    [Fact]
+    public async Task StartupKeepsOnlyDiskGroupsFromSourcesThatCompleted()
+    {
+        _tunerReady = true;
+        using (var firstServer = Service(_ => [_m3u, _native]))
+        {
+            await firstServer.RefreshSnapshotAsync(default);
+            _import.StartTimeUtc = _import.EndTimeUtc;
+            _import.EndTimeUtc = _start.AddMinutes(10);
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store!.PersistAsync(default);
+            AssertComplete(firstServer.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
+        }
+
+        using var restarted = Service(_ => [_m3u, _native]);
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        AssertPartial(restarted.GetLineup(_viewer, default), (_native, "New"));
+
+        await restarted.RefreshSnapshotAsync(default);
+
+        AssertPartial(restarted.GetLineup(_viewer, default), (_native, "New"));
+    }
+
+    [Fact]
     public async Task WorkerSavesCompletedRefreshesAndKeepsGroupsAfterFailure()
     {
         using var service = Service(_ => [_m3u]);
@@ -822,6 +865,49 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         var result = Assert.IsType<ChannelGroupResult>(response.Value);
         Assert.Empty(result.Channels);
         Assert.False(result.Partial);
+    }
+
+    [Fact]
+    public async Task ImportsWithIdenticalCompletionTimesRequireSeparateSnapshots()
+    {
+        var empty = false;
+        using var service = Service(_ => empty ? [] : [_m3u]);
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.StartTimeUtc,
+            EndTimeUtc = _import.EndTimeUtc,
+            Status = TaskCompletionStatus.Completed
+        };
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        empty = true;
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
+        await service.RefreshSnapshotAsync(default);
+        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
+        var result = Assert.IsType<ChannelGroupResult>(response.Value);
+        Assert.Empty(result.Channels);
+        Assert.False(result.Partial);
+    }
+
+    [Fact]
+    public async Task ReversedM3uImportTimesLeaveGroupsPartialUntilTheNextImport()
+    {
+        var reads = 0;
+        using var service = Service(_ => [_m3u], onReadM3u: () => Interlocked.Increment(ref reads));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _import.StartTimeUtc = _start.AddMinutes(11);
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        await service.RefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+
+        Assert.Equal(1, reads);
+        AssertPartial(service.GetLineup(_viewer, default));
     }
 
     [Fact]

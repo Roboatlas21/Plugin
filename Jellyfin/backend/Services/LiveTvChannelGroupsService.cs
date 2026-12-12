@@ -131,6 +131,7 @@ public sealed class LiveTvChannelGroupsService(
         token.ThrowIfCancellationRequested();
         _guideImport.PublishIfCurrent(initial, () =>
         {
+            token.ThrowIfCancellationRequested();
             _m3uReader.PublishedConflicts = m3uConflicts;
             _xtreamReader.PublishedConflicts = xtreamConflicts;
             if (recheckXtreamCategories) _refreshXtreamCache = true;

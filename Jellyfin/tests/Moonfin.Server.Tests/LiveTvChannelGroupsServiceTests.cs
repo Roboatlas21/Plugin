@@ -101,7 +101,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
-        ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? tunerReadTimeout = null)
+        ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? tunerReadTimeout = null, Action? onReadImport = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -111,10 +111,16 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             onReadM3u?.Invoke();
             return new() { TunerHosts = configuredTuners ?? [new() { Id = "first", Type = "m3u" }, new() { Id = "native", Type = "xtream-library" }] };
         }
+        TaskResult ReadImport()
+        {
+            onReadImport?.Invoke();
+            return Volatile.Read(ref _import);
+        }
+
         var task = RecordingHostProxy.Create<IScheduledTask>((_, _) => "RefreshGuide");
         var worker = RecordingHostProxy.Create<IScheduledTaskWorker>((m, _) => m.Name switch {
             "get_ScheduledTask" => task, "get_State" => _importState,
-            "get_LastExecutionResult" => Volatile.Read(ref _import),
+            "get_LastExecutionResult" => ReadImport(),
             _ => throw new NotSupportedException(m.Name)
         });
         _refreshTask = worker;
@@ -660,6 +666,22 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             release.TrySetResult();
             if (entered.Task.IsCompletedSuccessfully) await leftGate.Task.WaitAsync(limit);
         }
+    }
+
+    [Fact]
+    public async Task CancellationDuringTheFinalGuideHistoryReadDoesNotPublish()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var reads = 0;
+        using var service = Service(_ => [], onReadImport: () =>
+        {
+            // An empty lineup has three history reads before the final check at publication.
+            if (++reads == 4) cancellation.Cancel();
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RefreshSnapshotAsync(cancellation.Token));
+
+        Assert.Null(service.GetLineup(_viewer, default));
     }
 
     [Theory]

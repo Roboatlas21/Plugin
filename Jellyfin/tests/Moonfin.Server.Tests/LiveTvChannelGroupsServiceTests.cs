@@ -572,9 +572,44 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         var restored = new LiveTvChannelGroupStore(path, new NoOpLogger<LiveTvChannelGroupStore>()).Current;
 
         Assert.NotNull(restored);
-        var channel = restored.Find(_m3u.Id, _m3u.ExternalId, _m3u.Name);
-        Assert.NotNull(channel);
-        Assert.Equal(["News"], channel.Groups);
+        Assert.Equal(_import.EndTimeUtc.Ticks, restored.CompletedAt);
+        Assert.Empty(restored.Channels);
+        Assert.True(restored.RetryM3u);
+    }
+
+    [Fact]
+    public async Task RecoveredSnapshotCannotRestoreGroupsThatANewerImportRejected()
+    {
+        var configured = new[] { Playlist("first", "news.example"), Playlist("second", "news.example") };
+        using (var firstServer = Service(_ => [_m3u], configuredTuners: configured))
+        {
+            WriteHostCache("second", _m3u, "News", _start.AddMinutes(1));
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store!.PersistAsync(default);
+            AssertComplete(firstServer.GetLineup(_viewer, default), (_m3u, "News"));
+
+            _import.StartTimeUtc = _start.AddMinutes(5);
+            _import.EndTimeUtc = _start.AddMinutes(10);
+            WriteCache("News", 6);
+            WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(6));
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store.PersistAsync(default);
+            AssertPartial(firstServer.GetLineup(_viewer, default));
+        }
+
+        var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+        await File.WriteAllTextAsync(path, "{");
+        using var restarted = Service(_ => [_m3u], configuredTuners: configured);
+        _import.StartTimeUtc = _start.AddMinutes(5);
+        _import.EndTimeUtc = _start.AddMinutes(10);
+
+        AssertPartial(restarted.GetLineup(_viewer, default));
+        Assert.Equal("{", await File.ReadAllTextAsync(path));
+
+        WriteCache("Sports", 6);
+        await restarted.RefreshSnapshotAsync(default);
+        await _store!.PersistAsync(default);
+        AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"));
     }
 
     [Fact]

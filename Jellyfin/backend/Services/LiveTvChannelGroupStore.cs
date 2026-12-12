@@ -39,15 +39,27 @@ public sealed class LiveTvChannelGroupStore
         _path = path;
         _logger = logger;
         _writeSnapshot = writeSnapshot;
-        _fromDisk = new(() => AtomicFile.ReadWithRecovery(_path, json =>
+        _fromDisk = new(ReadFromDisk);
+    }
+
+    internal Snapshot? Current => Volatile.Read(ref _current) ?? _fromDisk.Value;
+
+    private Snapshot? ReadFromDisk()
+    {
+        static Snapshot? Parse(string json)
         {
             var snapshot = JsonSerializer.Deserialize<Snapshot>(json);
             return snapshot is { CompletedAt: > 0, Channels: not null } &&
                 snapshot.Channels.Values.All(channel => channel?.Groups is not null) ? snapshot : null;
-        }));
-    }
+        }
 
-    internal Snapshot? Current => Volatile.Read(ref _current) ?? _fromDisk.Value;
+        if (AtomicFile.TryReadAndParse(_path, Parse, out var current)) return current;
+        if (!AtomicFile.TryReadAndParse(AtomicFile.BackupPath(_path), Parse, out var backup)) return null;
+
+        // A newer snapshot may have rejected the backup's groups. Keep the guide available while
+        // the worker verifies them, without promoting the stale labels to the primary file.
+        return new(backup.CompletedAt, [], RetryM3u: true, RetryXtream: true);
+    }
 
     // The refresh loop publishes in memory and the persistence loop saves the latest pending snapshot.
     internal void Publish(Snapshot snapshot)

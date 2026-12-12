@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace Moonfin.Server.Services;
@@ -127,7 +128,7 @@ public static class AtomicFile
         TryDelete(TempPath(path));
     }
 
-    private static bool TryReadAndParse<T>(string path, Func<string, T?> parse, out T? result)
+    internal static bool TryReadAndParse<T>(string path, Func<string, T?> parse, [NotNullWhen(true)] out T? result)
         where T : class
     {
         result = null;

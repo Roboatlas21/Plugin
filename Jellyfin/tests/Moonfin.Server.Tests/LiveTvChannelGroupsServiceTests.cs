@@ -933,8 +933,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
-        WriteHostCache("first", _m3u, "Sports", _start.AddMinutes(6));
-        WriteHostCache("second", _m3u, "Movies", _start.AddMinutes(6));
+        WriteHostCache("first", _m3u, "News", _start.AddMinutes(6));
+        WriteHostCache("second", _m3u, missingHost == "first" ? "News" : "Movies", _start.AddMinutes(6));
         WriteHostCache("third", _m3u, "Music", _start.AddMinutes(6));
         File.Delete(Path.Combine(_cache.FullName, missingHost + "_channels"));
 
@@ -978,14 +978,14 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     {
         var holdViewer = false;
         var viewerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var resume = new ManualResetEventSlim();
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var limit = TimeSpan.FromSeconds(5);
         using var service = Service(userId =>
         {
             if (userId == _viewer && holdViewer)
             {
                 viewerEntered.TrySetResult();
-                Assert.True(resume.Wait(limit));
+                resume.Task.WaitAsync(limit).GetAwaiter().GetResult();
             }
             return [_m3u];
         }, configuredTuners: SeparatePlaylists());
@@ -1011,7 +1011,9 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
         finally
         {
-            resume.Set();
+            resume.TrySetResult();
+            // Observe a request failure without masking an exception from the refresh setup.
+            await ((Task)request).WaitAsync(limit).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
 
         AssertPartial(await request.WaitAsync(limit), (_m3u, "Sports"));

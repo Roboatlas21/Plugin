@@ -503,6 +503,65 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReconciliationReusesAnUnchangedM3uCacheWhileAnotherPlaylistRecovers()
+    {
+        var other = Channel("m3u_other");
+        var attempts = 0;
+        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists(),
+            onReadM3u: () => Interlocked.Increment(ref attempts));
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
+        // The retry can stat the first cache, but cannot reopen it while this handle is held.
+        using (File.Open(Path.Combine(_cache.FullName, "first_channels"), FileMode.Open, FileAccess.Read, FileShare.None))
+            await service.RefreshSnapshotAsync(default);
+
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
+        await service.RefreshSnapshotAsync(default);
+        Assert.Equal(2, attempts);
+    }
+
+    [Theory]
+    [InlineData("Kids", 2)]
+    [InlineData("Sports", 1)]
+    public async Task ReconciliationRereadsAnM3uCacheWhenItsTimestampOrSizeChanges(string updatedGroup, int cacheMinute)
+    {
+        var other = Channel("m3u_other");
+        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists());
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        WriteCache(updatedGroup, cacheMinute);
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
+        await service.RefreshSnapshotAsync(default);
+
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, updatedGroup), (other, "Movies"));
+    }
+
+    [Fact]
+    public async Task NewImportDoesNotReuseParsedM3uCachesWithUnchangedFileMetadata()
+    {
+        var other = Channel("m3u_other");
+        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists());
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.StartTimeUtc,
+            EndTimeUtc = _import.EndTimeUtc,
+            Status = TaskCompletionStatus.Completed
+        };
+        WriteCache("Kids", 1);
+        WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
+        await service.RefreshSnapshotAsync(default);
+
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "Kids"), (other, "Movies"));
+    }
+
+    [Fact]
     public async Task ReconciliationRetriesAReadableM3uCacheMissingAnImportedStation()
     {
         using var service = Service(_ => [_m3u]);
@@ -770,6 +829,10 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             AssertComplete(lineup, (_m3u, "Sports"));
         else
             AssertPartial(lineup);
+
+        WriteHostCache("second", _m3u, observed == "Sports" ? "News" : "Sports", _start.AddMinutes(7));
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default));
     }
 
     [Fact]

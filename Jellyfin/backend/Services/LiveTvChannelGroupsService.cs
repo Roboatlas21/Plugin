@@ -27,6 +27,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly GuideImportTracker _guideImport = new(tasks);
     private readonly HashSet<string> _warnedM3uCacheFailures = new(StringComparer.Ordinal);
     private bool _refreshXtreamCache;
+    private long _snapshotGeneration;
     private static readonly TimeSpan TunerReadTimeout = TimeSpan.FromSeconds(30);
 
     internal ChannelGroupResult? GetLineup(Guid userId, CancellationToken token)
@@ -67,9 +68,12 @@ public sealed class LiveTvChannelGroupsService(
         token.ThrowIfCancellationRequested();
         var initial = _guideImport.State();
         var previous = savedGroups.Current;
-        if (!initial.Ready || !initial.Successful || initial.CompletedAt <= 0 || previous?.CompletedAt > initial.CompletedAt) return;
+        if (!initial.Ready || !initial.Successful || initial.CompletedAt <= 0) return;
 
-        var sameImport = previous?.CompletedAt == initial.CompletedAt ? previous : null;
+        // An observed refresh can complete earlier on the wall clock after a clock correction.
+        var newGeneration = initial.Generation != _snapshotGeneration;
+        if (!newGeneration && previous?.CompletedAt > initial.CompletedAt) return;
+        var sameImport = !newGeneration && previous?.CompletedAt == initial.CompletedAt ? previous : null;
         var readM3u = sameImport?.RetryM3u ?? true;
         var readXtream = sameImport?.RetryXtream ?? true;
         if (!readM3u && !readXtream) return;
@@ -97,9 +101,9 @@ public sealed class LiveTvChannelGroupsService(
                 var groups = snapshot?.GetVerifiedGroups(channel.ExternalId);
                 if (groups is not null)
                     memberships[channel.Id] = new(channel.ExternalId, channel.Name, groups);
-                else if ((!read || (snapshot?.HasIncompleteGroups(channel.ExternalId) != true &&
-                    conflicts.CanReusePreviousGroups(channel.ExternalId))) &&
-                    previous?.Find(channel.Id, channel.ExternalId, channel.Name) is { } saved)
+                else if (previous?.Find(channel.Id, channel.ExternalId, channel.Name) is { } saved &&
+                    (!read || (conflicts.CanReusePreviousGroups(channel.ExternalId) &&
+                    snapshot?.CanReusePreviousGroups(channel.ExternalId, saved.Groups) != false)))
                     memberships[channel.Id] = saved;
             }
         }
@@ -116,7 +120,11 @@ public sealed class LiveTvChannelGroupsService(
         {
             _m3uReader.PublishedConflicts = m3uConflicts;
             _xtreamReader.PublishedConflicts = xtreamConflicts;
-            if (changed) savedGroups.Publish(snapshot);
+            if (changed)
+            {
+                _snapshotGeneration = initial.Generation;
+                savedGroups.Publish(snapshot);
+            }
         });
     }
 

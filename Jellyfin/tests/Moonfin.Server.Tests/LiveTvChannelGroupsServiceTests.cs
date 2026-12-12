@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Jellyfin.Data.Entities;
+using Jellyfin.Data.Events;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
@@ -41,6 +42,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private IScheduledTaskWorker? _refreshTask;
     private LiveTvChannelGroupStore? _store;
     private event EventHandler<TaskCompletionEventArgs>? _taskCompleted;
+    private event EventHandler<GenericEventArgs<IScheduledTaskWorker>>? _taskExecuting;
 
     public Task InitializeAsync() => Task.CompletedTask;
 
@@ -139,6 +141,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             if (method.Name == "get_ScheduledTasks") return new[] { worker };
             if (method.Name == "add_TaskCompleted") _taskCompleted += (EventHandler<TaskCompletionEventArgs>)args![0]!;
             if (method.Name == "remove_TaskCompleted") _taskCompleted -= (EventHandler<TaskCompletionEventArgs>)args![0]!;
+            if (method.Name == "add_TaskExecuting") _taskExecuting += (EventHandler<GenericEventArgs<IScheduledTaskWorker>>)args![0]!;
+            if (method.Name == "remove_TaskExecuting") _taskExecuting -= (EventHandler<GenericEventArgs<IScheduledTaskWorker>>)args![0]!;
             return null;
         }, dispatchEvents: true);
         _store = new LiveTvChannelGroupStore(Path.Combine(_cache.FullName, "guide-channel-groups.json"),
@@ -737,6 +741,33 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertPartial(service.GetLineup(_viewer, default));
     }
 
+    [Fact]
+    public async Task ObservedRefreshCanPublishAfterTheClockMovesBackward()
+    {
+        using var service = Service(_ => [_m3u]);
+        _import.StartTimeUtc = DateTime.UtcNow.AddHours(2);
+        _import.EndTimeUtc = _import.StartTimeUtc.AddMinutes(5);
+        WriteCache("News", _import.StartTimeUtc.AddMinutes(1));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+        var previousCompletion = _import.EndTimeUtc;
+
+        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+        var correctedStart = DateTime.UtcNow.AddSeconds(1);
+        _import = new TaskResult
+        {
+            StartTimeUtc = correctedStart,
+            EndTimeUtc = correctedStart.AddMinutes(5),
+            Status = TaskCompletionStatus.Completed
+        };
+        Assert.True(_import.EndTimeUtc < previousCompletion);
+        WriteCache("Sports", correctedStart.AddMinutes(1));
+
+        await service.RefreshSnapshotAsync(default);
+
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "Sports"));
+    }
+
     [Theory]
     [InlineData("first")]
     [InlineData("third")]
@@ -760,6 +791,32 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         await service.RefreshSnapshotAsync(default);
 
         AssertPartial(service.GetLineup(_viewer, default));
+    }
+
+    [Theory]
+    [InlineData("Sports")]
+    [InlineData("News")]
+    public async Task IncompletePlaylistCanRetainOnlyGroupsItsReadableCacheAgreesWith(string observed)
+    {
+        const string playlist = "news.example";
+        using var service = Service(_ => [_m3u], configuredTuners: [Playlist("first", playlist), Playlist("second", playlist)]);
+        WriteCache("Sports", 1);
+        WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(1));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "Sports"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        WriteCache(observed, 6);
+        File.Delete(Path.Combine(_cache.FullName, "second_channels"));
+
+        await service.RefreshSnapshotAsync(default);
+
+        var lineup = service.GetLineup(_viewer, default);
+        if (observed == "Sports")
+            AssertComplete(lineup, (_m3u, "Sports"));
+        else
+            AssertPartial(lineup);
     }
 
     [Fact]

@@ -113,7 +113,10 @@ namespace Moonfin.LiveTv
         internal string[]? GetVerifiedGroups(string? id) =>
             !string.IsNullOrEmpty(id) && IsVerified(id) ? _channels[id].Groups.OrderBy(group => group, StringComparer.Ordinal).ToArray() : null;
 
-        internal bool HasIncompleteGroups(string id) => _incompleteGroups.Contains(id);
+        internal bool CanReusePreviousGroups(string id, string[] groups) =>
+            !_incompleteGroups.Contains(id) &&
+            (!_channels.TryGetValue(id, out var source) || source.CompletePlaylist ||
+                source.ExternalId != id || source.Groups.SetEquals(groups));
 
         public void Add(string? hostId, string? externalId, IEnumerable<string>? labels, Guid? playlist = null,
             bool completePlaylist = true)

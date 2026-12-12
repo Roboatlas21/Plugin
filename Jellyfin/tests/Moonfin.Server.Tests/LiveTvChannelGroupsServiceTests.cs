@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Jellyfin.Data.Entities;
 using Jellyfin.Data.Events;
 using MediaBrowser.Controller;
@@ -372,6 +373,36 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartupRequiresAMatchingImportStartBeforeRestoringGroups(bool legacySnapshot)
+    {
+        using (var firstServer = Service(_ => [_m3u]))
+        {
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store!.PersistAsync(default);
+            AssertComplete(firstServer.GetLineup(_viewer, default), (_m3u, "News"));
+        }
+
+        if (legacySnapshot)
+        {
+            var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
+            var saved = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+            saved.Remove("StartedAt");
+            await File.WriteAllTextAsync(path, saved.ToJsonString());
+        }
+
+        using var restarted = Service(_ => [_m3u]);
+        if (!legacySnapshot) _import.StartTimeUtc = _start.AddMinutes(2);
+        WriteCache("Sports", 3);
+
+        AssertPartial(restarted.GetLineup(_viewer, default));
+        await restarted.RefreshSnapshotAsync(default);
+
+        AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"));
+    }
+
     [Fact]
     public async Task StartupDoesNotServeDiskGroupsAfterAnUnknownFailedImport()
     {
@@ -636,18 +667,22 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SnapshotRecoveryUsesTheBackupWhenThePrimaryContainsAnUnusableChannel(bool nullLabel)
+    [InlineData("channel")]
+    [InlineData("externalId")]
+    [InlineData("label")]
+    public async Task SnapshotRecoveryUsesTheBackupWhenThePrimaryContainsAnUnusableChannel(string corruption)
     {
         using var service = Service(_ => [_m3u]);
         await service.RefreshSnapshotAsync(default);
         await _store!.PersistAsync(default);
         var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
         File.Copy(path, AtomicFile.BackupPath(path));
-        var unusable = nullLabel
-            ? new { _m3u.ExternalId, _m3u.Name, Groups = new string?[] { null } }
-            : null;
+        object? unusable = corruption switch
+        {
+            "label" => new { _m3u.ExternalId, _m3u.Name, Groups = new string?[] { null } },
+            "externalId" => new { _m3u.Name, Groups = new[] { "News" } },
+            _ => null
+        };
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
         {
             CompletedAt = _import.EndTimeUtc.Ticks,

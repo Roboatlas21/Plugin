@@ -45,11 +45,12 @@ public sealed class LiveTvChannelGroupsService(
         // The worker decides which memberships are safe to publish. Use the latest published
         // snapshot for the whole join, even if a new one arrived during the lineup lookup.
         saved = savedGroups.Current ?? saved;
-        var matchesImport = saved.CompletedAt == initial.CompletedAt && (saved.FromDisk || saved.Generation == initial.Generation);
+        var matchesImport = saved.MatchesImport(initial.StartedAt, initial.CompletedAt, initial.Generation);
         var partial = !settled || !initial.Successful || !matchesImport;
         if (lineup.Count == 0 && partial) return null;
         var result = new ChannelGroupResult { Partial = partial };
-        var useSavedGroups = !saved.FromDisk || (final.Successful && saved.CompletedAt == final.CompletedAt);
+        var useSavedGroups = !saved.FromDisk ||
+            (final.Successful && saved.MatchesImport(final.StartedAt, final.CompletedAt, final.Generation));
         var visibleIds = lineup.Select(channel => channel.Id).ToHashSet();
         foreach (var channel in GroupCapableChannels(visible))
         {
@@ -77,8 +78,8 @@ public sealed class LiveTvChannelGroupsService(
         // An observed refresh can complete earlier on the wall clock after a clock correction.
         var newGeneration = initial.Generation != (previous?.Generation ?? 0);
         if (!newGeneration && previous is { FromDisk: false } && previous.CompletedAt > initial.CompletedAt) return;
-        if (previous is { FromDisk: true } && previous.CompletedAt != initial.CompletedAt) previous = null;
-        var sameImport = !newGeneration && previous?.CompletedAt == initial.CompletedAt ? previous : null;
+        var sameImport = previous?.MatchesImport(initial.StartedAt, initial.CompletedAt, initial.Generation) == true ? previous : null;
+        if (previous is { FromDisk: true } && sameImport == null) previous = null;
         var readM3u = sameImport?.RetryM3u ?? true;
         var readXtream = sameImport?.RetryXtream ?? true;
         if (!readM3u && !readXtream) return;
@@ -124,7 +125,11 @@ public sealed class LiveTvChannelGroupsService(
 
         var snapshot = new LiveTvChannelGroupStore.Snapshot(initial.CompletedAt, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
-            RetryXtream: xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)) { Generation = initial.Generation };
+            RetryXtream: xtreamChannels.Any() && (xtream is null || xtream.MissingTuner))
+        {
+            StartedAt = initial.StartedAt,
+            Generation = initial.Generation
+        };
         var changed = sameImport is null || !snapshot.Matches(sameImport);
         token.ThrowIfCancellationRequested();
         _guideImport.PublishIfCurrent(initial, () =>
@@ -341,8 +346,10 @@ public sealed class LiveTvChannelGroupsService(
 
     public void Dispose() => _guideImport.Dispose();
 
-    private readonly record struct GuideImportState(long Generation, long CompletedAt, bool Ready, bool Successful,
-        bool HasValidTimeWindow = false);
+    private readonly record struct GuideImportState(long Generation, long CompletedAt, bool Ready, bool Successful, long StartedAt = 0)
+    {
+        public bool HasValidTimeWindow => StartedAt > 0 && StartedAt <= CompletedAt;
+    }
 
     private sealed class GuideImportTracker : IDisposable
     {
@@ -375,7 +382,7 @@ public sealed class LiveTvChannelGroupsService(
                     ? !ReferenceEquals(result, _previousResult)
                     : ReferenceEquals(result, _completionEventResult)));
                 return new(_generation, result?.EndTimeUtc.Ticks ?? 0, idle && finished,
-                    result?.Status == TaskCompletionStatus.Completed, result != null && result.StartTimeUtc <= result.EndTimeUtc);
+                    result?.Status == TaskCompletionStatus.Completed, result?.StartTimeUtc.Ticks ?? 0);
             }
         }
 

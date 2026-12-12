@@ -38,6 +38,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private int _calls;
     private bool _tunerReady;
     private bool _lastXtreamReadUsedCache;
+    private List<ChannelInfo>? _readyXtreamChannels;
     private ITaskManager? _tasks;
     private IScheduledTaskWorker? _refreshTask;
     private LiveTvChannelGroupStore? _store;
@@ -119,7 +120,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
-        ILogger<LiveTvChannelGroupsService>? logger = null, Func<string, string, CancellationToken, Task>? writeSnapshot = null)
+        ILogger<LiveTvChannelGroupsService>? logger = null, Func<string, string, CancellationToken, Task>? writeSnapshot = null,
+        TimeSpan? tunerReadTimeout = null)
     {
         _import.StartTimeUtc = _start;
         _import.EndTimeUtc = _start.AddMinutes(5);
@@ -153,7 +155,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             Assert.Equal("GetChannels", m.Name);
             _lastXtreamReadUsedCache = (bool)args![0]!;
             Interlocked.Increment(ref _calls);
-            var response = _tunerReady ? Task.FromResult(Stations("New")) : _pending.Task;
+            var response = _tunerReady ? Task.FromResult(_readyXtreamChannels ?? Stations("New")) : _pending.Task;
             _started.TrySetResult();
             return response;
         });
@@ -173,7 +175,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
                 return ((IReadOnlyList<BaseItem>)args![0]!)
                     .Where(item => includeInDtos?.Invoke(item) ?? true)
                     .Select(item => new BaseItemDto { Id = item.Id, Name = item.ExternalId }).ToArray();
-            }), _store);
+            }), _store) { TunerReadTimeout = tunerReadTimeout ?? TimeSpan.FromSeconds(30) };
     }
 
     private LiveTvChannelGroupsController Controller(LiveTvChannelGroupsService service)
@@ -590,18 +592,23 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         Assert.Equal(1, m3uReads);
     }
 
-    [Fact]
-    public async Task SnapshotRecoveryUsesTheBackupWhenThePrimaryContainsANullChannel()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SnapshotRecoveryUsesTheBackupWhenThePrimaryContainsAnUnusableChannel(bool nullLabel)
     {
         using var service = Service(_ => [_m3u]);
         await service.RefreshSnapshotAsync(default);
         await _store!.PersistAsync(default);
         var path = Path.Combine(_cache.FullName, "guide-channel-groups.json");
         File.Copy(path, AtomicFile.BackupPath(path));
+        var unusable = nullLabel
+            ? new { _m3u.ExternalId, _m3u.Name, Groups = new string?[] { null } }
+            : null;
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new
         {
             CompletedAt = _import.EndTimeUtc.Ticks,
-            Channels = new Dictionary<Guid, object?> { [_m3u.Id] = null }
+            Channels = new Dictionary<Guid, object?> { [_m3u.Id] = unusable }
         }));
 
         var restored = new LiveTvChannelGroupStore(path, new NoOpLogger<LiveTvChannelGroupStore>()).Current;
@@ -685,6 +692,45 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReconciliationRetriesAnXtreamResponseMissingAnImportedStation()
+    {
+        var unavailable = Channel("xtream_43");
+        using var service = Service(_ => [_native, unavailable]);
+        _pending.SetResult(Stations("News"));
+
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_native, "News"));
+
+        _readyXtreamChannels = [.. Stations("News"), new()
+        {
+            Id = unavailable.ExternalId, TunerHostId = "native", ChannelGroup = "Sports"
+        }];
+        _tunerReady = true;
+        await service.RefreshSnapshotAsync(default);
+
+        Assert.Equal(2, _calls);
+        Assert.False(_lastXtreamReadUsedCache);
+        AssertComplete(service.GetLineup(_viewer, default), (_native, "News"), (unavailable, "Sports"));
+    }
+
+    [Fact]
+    public async Task ATimedOutSourceCannotCarryForwardItsOldGroups()
+    {
+        _tunerReady = true;
+        using var service = Service(_ => [_m3u, _native], tunerReadTimeout: TimeSpan.FromSeconds(1));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        WriteCache("Sports", 6);
+        _tunerReady = false;
+        await service.RefreshSnapshotAsync(default);
+
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "Sports"));
+    }
+
+    [Fact]
     public async Task WorkerStopsWhileARefreshIsBlocked()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -749,6 +795,27 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     public async Task StableEmptyLineupReturnsOk()
     {
         using var service = Service(_ => []);
+        await service.RefreshSnapshotAsync(default);
+
+        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
+        var result = Assert.IsType<ChannelGroupResult>(response.Value);
+        Assert.Empty(result.Channels);
+        Assert.False(result.Partial);
+    }
+
+    [Fact]
+    public async Task EmptyViewerLineupReturns503UntilItsImportHasAPublishedSnapshot()
+    {
+        var empty = false;
+        using var service = Service(_ => empty ? [] : [_m3u]);
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
+
+        empty = true;
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
         await service.RefreshSnapshotAsync(default);
 
         var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));

@@ -99,6 +99,9 @@ namespace Moonfin.LiveTv
 
         public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
 
+        internal bool HasUnobservedStations =>
+            _visibleIds.Any(id => !_channels.ContainsKey(id) && !_ambiguous.ContainsKey(id));
+
         private bool HasExactGroups(string id) => !_incompleteGroups.Contains(id) &&
             _channels.TryGetValue(id, out var source) && source.ExternalId == id && source.CompletePlaylist;
 

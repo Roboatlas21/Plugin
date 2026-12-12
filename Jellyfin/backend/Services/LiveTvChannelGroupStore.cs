@@ -52,7 +52,8 @@ public sealed class LiveTvChannelGroupStore
         {
             var snapshot = JsonSerializer.Deserialize<Snapshot>(json);
             return snapshot is { CompletedAt: > 0, Channels: not null } &&
-                snapshot.Channels.Values.All(channel => channel?.Groups is not null) ? snapshot : null;
+                snapshot.Channels.Values.All(channel => channel?.Groups is { } labels &&
+                    labels.All(label => label is not null)) ? snapshot : null;
         }
 
         if (AtomicFile.TryReadAndParse(_path, Parse, out var current)) return current with { FromDisk = true };

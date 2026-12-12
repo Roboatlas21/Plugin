@@ -28,7 +28,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly HashSet<string> _warnedM3uCacheFailures = new(StringComparer.Ordinal);
     private bool _refreshXtreamCache;
     private long _snapshotGeneration;
-    private static readonly TimeSpan TunerReadTimeout = TimeSpan.FromSeconds(30);
+    internal TimeSpan TunerReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     internal ChannelGroupResult? GetLineup(Guid userId, CancellationToken token)
     {
@@ -42,11 +42,11 @@ public sealed class LiveTvChannelGroupsService(
         var lineup = GetVisibleChannelDtos(visible, options, userId);
         var final = _guideImport.State();
         var settled = initial.Ready && final == initial;
-        if (lineup.Count == 0 && (!settled || !initial.Successful)) return null;
 
         // The worker decides which memberships are safe to publish. Use the latest published
         // snapshot for the whole join, even if a new one arrived during the lineup lookup.
         saved = savedGroups.Current ?? saved;
+        if (lineup.Count == 0 && (!settled || !initial.Successful || saved.CompletedAt != initial.CompletedAt)) return null;
         var result = new ChannelGroupResult { Partial = !settled || !initial.Successful || saved.CompletedAt != initial.CompletedAt };
         var useSavedGroups = !saved.FromDisk || !final.Successful || saved.CompletedAt == final.CompletedAt;
         var visibleIds = lineup.Select(channel => channel.Id).ToHashSet();
@@ -105,8 +105,8 @@ public sealed class LiveTvChannelGroupsService(
                 if (groups is not null)
                     memberships[channel.Id] = new(channel.ExternalId, channel.Name, groups);
                 else if (previous?.Find(channel.Id, channel.ExternalId, channel.Name) is { } saved &&
-                    (!read || (conflicts.CanReusePreviousGroups(channel.ExternalId) &&
-                    snapshot?.CanReusePreviousGroups(channel.ExternalId, saved.Groups) != false)))
+                    (!read || (snapshot != null && conflicts.CanReusePreviousGroups(channel.ExternalId) &&
+                    snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups))))
                     memberships[channel.Id] = saved;
             }
         }
@@ -308,8 +308,7 @@ public sealed class LiveTvChannelGroupsService(
             try
             {
                 channels = await xtream.GetChannels(!_refreshXtreamCache, token);
-                // An empty response with stations still in the imported lineup can mean a provider outage.
-                _refreshXtreamCache = channels.Count == 0;
+                _refreshXtreamCache = false;
             }
             finally
             {
@@ -317,13 +316,14 @@ public sealed class LiveTvChannelGroupsService(
                 _refreshXtreamCache |= !importCurrent() || token.IsCancellationRequested;
             }
             token.ThrowIfCancellationRequested();
-            if (channels.Count == 0)
-            {
-                result.MissingTuner = true;
-                return;
-            }
             foreach (var channel in channels)
                 result.Add(channel.TunerHostId, channel.Id, [channel.ChannelGroup]);
+            // One provider can fail while the adapter still returns stations from others.
+            if (result.HasUnobservedStations)
+            {
+                result.MissingTuner = true;
+                _refreshXtreamCache = true;
+            }
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {

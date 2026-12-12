@@ -339,6 +339,37 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertGroups(result, [(_m3u, "News"), (_native, "New")]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StartupRebuildsAStoredSnapshotForADifferentImport(bool clockMovedBackward)
+    {
+        var previousStart = clockMovedBackward ? _start.AddHours(2) : _start;
+        using (var firstServer = Service(_ => [_m3u]))
+        {
+            _import.StartTimeUtc = previousStart;
+            _import.EndTimeUtc = previousStart.AddMinutes(5);
+            WriteCache("News", previousStart.AddMinutes(1));
+            await firstServer.RefreshSnapshotAsync(default);
+            await _store!.PersistAsync(default);
+            AssertComplete(firstServer.GetLineup(_viewer, default), (_m3u, "News"));
+        }
+
+        using var restarted = Service(_ => [_m3u]);
+        _import.StartTimeUtc = _start.AddMinutes(10);
+        _import.EndTimeUtc = _start.AddMinutes(15);
+        WriteCache("Sports", 11);
+
+        _importState = TaskState.Running;
+        AssertPartial(restarted.GetLineup(_viewer, default));
+        _importState = TaskState.Idle;
+        AssertPartial(restarted.GetLineup(_viewer, default));
+
+        await restarted.RefreshSnapshotAsync(default);
+
+        AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"));
+    }
+
     [Fact]
     public async Task WorkerSavesCompletedRefreshesAndKeepsGroupsAfterFailure()
     {
@@ -678,6 +709,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             ? started.Token : CancellationToken.None);
         using var worker = new LiveTvChannelGroupsSnapshotWorker(service, _store!, _tasks!, lifetime,
             new NoOpLogger<LiveTvChannelGroupsSnapshotWorker>());
+        var existingListeners = _taskCompleted;
 
         await worker.StartAsync(default);
         try
@@ -685,7 +717,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             started.Cancel();
             await entered.Task.WaitAsync(limit);
             await worker.StopAsync(default).WaitAsync(limit);
-            Assert.Null(_taskCompleted);
+            Assert.Equal(existingListeners, _taskCompleted);
         }
         finally
         {
@@ -753,7 +785,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         var previousCompletion = _import.EndTimeUtc;
 
         _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
-        var correctedStart = DateTime.UtcNow.AddSeconds(1);
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
+        var correctedStart = DateTime.UtcNow.AddMinutes(-15);
         _import = new TaskResult
         {
             StartTimeUtc = correctedStart,

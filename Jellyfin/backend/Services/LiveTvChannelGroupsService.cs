@@ -40,19 +40,21 @@ public sealed class LiveTvChannelGroupsService(
         var options = new DtoOptions(false) { EnableImages = true, EnableUserData = true, AddCurrentProgram = false };
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
         var lineup = GetVisibleChannelDtos(visible, options, userId);
-        var settled = initial.Ready && _guideImport.State() == initial;
+        var final = _guideImport.State();
+        var settled = initial.Ready && final == initial;
         if (lineup.Count == 0 && (!settled || !initial.Successful)) return null;
 
         // The worker decides which memberships are safe to publish. Use the latest published
         // snapshot for the whole join, even if a new one arrived during the lineup lookup.
         saved = savedGroups.Current ?? saved;
         var result = new ChannelGroupResult { Partial = !settled || !initial.Successful || saved.CompletedAt != initial.CompletedAt };
+        var useSavedGroups = !saved.FromDisk || !final.Successful || saved.CompletedAt == final.CompletedAt;
         var visibleIds = lineup.Select(channel => channel.Id).ToHashSet();
         foreach (var channel in GroupCapableChannels(visible))
         {
             if (!visibleIds.Contains(channel.Id)) continue;
 
-            var previous = saved.Find(channel.Id, channel.ExternalId, channel.Name);
+            var previous = useSavedGroups ? saved.Find(channel.Id, channel.ExternalId, channel.Name) : null;
             if (previous is null)
                 result.Partial = true;
             else if (previous.Groups.Length != 0)
@@ -72,7 +74,8 @@ public sealed class LiveTvChannelGroupsService(
 
         // An observed refresh can complete earlier on the wall clock after a clock correction.
         var newGeneration = initial.Generation != _snapshotGeneration;
-        if (!newGeneration && previous?.CompletedAt > initial.CompletedAt) return;
+        if (!newGeneration && previous is { FromDisk: false } && previous.CompletedAt > initial.CompletedAt) return;
+        if (previous is { FromDisk: true } && previous.CompletedAt != initial.CompletedAt) previous = null;
         var sameImport = !newGeneration && previous?.CompletedAt == initial.CompletedAt ? previous : null;
         var readM3u = sameImport?.RetryM3u ?? true;
         var readXtream = sameImport?.RetryXtream ?? true;
@@ -341,12 +344,15 @@ public sealed class LiveTvChannelGroupsService(
         private readonly ITaskManager _tasks;
         private readonly object _lock = new();
         private long _generation;
-        private DateTime _startedAtUtc;
+        private TaskResult? _previousResult;
+        private bool _previousResultKnown;
+        private TaskResult? _completionEventResult;
 
         public GuideImportTracker(ITaskManager tasks)
         {
             _tasks = tasks;
             tasks.TaskExecuting += OnTaskExecuting;
+            tasks.TaskCompleted += OnTaskCompleted;
         }
 
         public GuideImportState State()
@@ -355,20 +361,16 @@ public sealed class LiveTvChannelGroupsService(
             {
                 var import = _tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == RefreshGuideTaskKey);
                 if (import == null) return new(_generation, 0, true, false);
-                if (import.State != TaskState.Idle) return new(_generation, 0, false, false);
-                TaskResult? result;
-                try
-                {
-                    result = import.LastExecutionResult;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    return new(_generation, 0, false, false);
-                }
-                // Jellyfin records the execution start after raising TaskExecuting and may publish
-                // the result without raising TaskCompleted if writing its task history fails.
-                if (_generation != 0 && (result == null || result.StartTimeUtc < _startedAtUtc)) return new(_generation, 0, false, false);
-                return new(_generation, result?.EndTimeUtc.Ticks ?? 0, true, result?.Status == TaskCompletionStatus.Completed);
+                var idle = import.State == TaskState.Idle;
+                if (!TryReadResult(import, out var result)) return new(_generation, 0, false, false);
+
+                // Jellyfin replaces the previous result object before writing history and raising
+                // TaskCompleted. Use that identity through the idle gap, even if the write fails.
+                var finished = _generation == 0 || (result != null && (_previousResultKnown
+                    ? !ReferenceEquals(result, _previousResult)
+                    : ReferenceEquals(result, _completionEventResult)));
+                return new(_generation, result?.EndTimeUtc.Ticks ?? 0, idle && finished,
+                    result?.Status == TaskCompletionStatus.Completed);
             }
         }
 
@@ -386,11 +388,36 @@ public sealed class LiveTvChannelGroupsService(
             lock (_lock)
             {
                 _generation++;
-                _startedAtUtc = DateTime.UtcNow;
+                _previousResultKnown = TryReadResult(args.Argument, out _previousResult);
+                _completionEventResult = null;
             }
         }
 
-        public void Dispose() => _tasks.TaskExecuting -= OnTaskExecuting;
+        private void OnTaskCompleted(object? sender, TaskCompletionEventArgs args)
+        {
+            if (args.Task?.ScheduledTask?.Key != RefreshGuideTaskKey) return;
+            lock (_lock) _completionEventResult = args.Result;
+        }
+
+        private static bool TryReadResult(IScheduledTaskWorker task, out TaskResult? result)
+        {
+            try
+            {
+                result = task.LastExecutionResult;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                result = null;
+                return false;
+            }
+        }
+
+        public void Dispose()
+        {
+            _tasks.TaskExecuting -= OnTaskExecuting;
+            _tasks.TaskCompleted -= OnTaskCompleted;
+        }
     }
 
     private sealed record ImportedM3uChannel(string? Id, string? ChannelGroup);

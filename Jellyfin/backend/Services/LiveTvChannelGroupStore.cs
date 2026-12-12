@@ -10,6 +10,8 @@ public sealed class LiveTvChannelGroupStore
     internal sealed record Snapshot(long CompletedAt, Dictionary<Guid, Channel> Channels,
         bool RetryM3u = false, bool RetryXtream = false)
     {
+        internal bool FromDisk { get; init; }
+
         internal Channel? Find(Guid id, string externalId, string name) =>
             Channels.TryGetValue(id, out var channel) && channel != null && channel.ExternalId == externalId &&
             channel.Name == name && channel.Groups != null ? channel : null;
@@ -53,12 +55,12 @@ public sealed class LiveTvChannelGroupStore
                 snapshot.Channels.Values.All(channel => channel?.Groups is not null) ? snapshot : null;
         }
 
-        if (AtomicFile.TryReadAndParse(_path, Parse, out var current)) return current;
+        if (AtomicFile.TryReadAndParse(_path, Parse, out var current)) return current with { FromDisk = true };
         if (!AtomicFile.TryReadAndParse(AtomicFile.BackupPath(_path), Parse, out var backup)) return null;
 
         // A newer snapshot may have rejected the backup's groups. Keep the guide available while
         // the worker verifies them, without promoting the stale labels to the primary file.
-        return new(backup.CompletedAt, [], RetryM3u: true, RetryXtream: true);
+        return new(backup.CompletedAt, [], RetryM3u: true, RetryXtream: true) { FromDisk = true };
     }
 
     // The refresh loop publishes in memory and the persistence loop saves the latest pending snapshot.

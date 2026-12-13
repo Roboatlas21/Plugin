@@ -140,7 +140,8 @@ public sealed class LiveTvChannelGroupsService(
             xtreamChannels.All(channel => memberships.TryGetValue(channel.Id, out var item) && item.Groups.Length == 0) &&
             (previous is null ||
                 !previous.Channels.Values.Any(channel => IsNativeXtreamChannel(channel.ExternalId)) ||
-                xtreamChannels.Any(channel => previous.Find(channel.Id, channel.ExternalId, channel.Name) is { Groups.Length: > 0 }));
+                xtreamChannels.Any(channel => previous.Find(channel.Id, channel.ExternalId, channel.Name,
+                    allowRename: true) is { Groups.Length: > 0 }));
         var snapshot = new Snapshot(initial, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
             RetryXtream: recheckXtreamCategories || (xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)),

@@ -647,10 +647,11 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    public async Task ReconciliationProbesLostXtreamCategoriesOnce(bool hadCategories, bool categoriesRecover)
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    public async Task ReconciliationProbesLostXtreamCategoriesOnce(bool hadCategories, bool categoriesRecover, bool renamed)
     {
         _tunerReady = true;
         using var service = Service(_ => [_native]);
@@ -660,6 +661,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
+        if (renamed) _native.Name = "Local News";
         _readyXtreamChannels = [ungrouped];
         await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default));

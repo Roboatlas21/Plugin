@@ -107,8 +107,6 @@ namespace Moonfin.LiveTv
         public ChannelGroupSnapshot(IEnumerable<string> visibleIds) =>
             _visibleIds = new HashSet<string>(visibleIds, StringComparer.OrdinalIgnoreCase);
 
-        internal IEnumerable<string> VisibleIds => _visibleIds;
-
         public bool IncludesVisibleId(string? id) => !string.IsNullOrEmpty(id) && _visibleIds.Contains(id);
 
         internal bool HasUnobservedStations =>
@@ -136,6 +134,10 @@ namespace Moonfin.LiveTv
         private bool IsVerified(string id) => !IsAmbiguous(id) && HasExactGroups(id);
 
         internal bool HasVerifiedLineup => !MissingTuner && _visibleIds.All(IsVerified);
+
+        internal bool HasVerifiedPlaylist(Guid playlist, IEnumerable<string> externalIds) =>
+            _completePlaylists?.Contains(playlist) == true &&
+            externalIds.All(id => IsVerified(id) && _channels[id].Playlist == playlist);
 
         internal string[]? GetVerifiedGroups(string? id) => GetVerifiedGroups(id, out _);
 

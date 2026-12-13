@@ -119,7 +119,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
         ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? xtreamReadTimeout = null, Action? onReadImport = null,
-        bool initializeGuide = true)
+        bool initializeGuide = true, TimeSpan? m3uReadTimeout = null)
     {
         if (initializeGuide)
         {
@@ -179,7 +179,11 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
                 return ((IReadOnlyList<BaseItem>)args![0]!)
                     .Where(item => includeInDtos?.Invoke(item) ?? true)
                     .Select(item => new BaseItemDto { Id = item.Id, Name = item.ExternalId }).ToArray();
-            })) { XtreamReadTimeout = xtreamReadTimeout ?? TimeSpan.FromSeconds(30) };
+            }))
+        {
+            M3uReadTimeout = m3uReadTimeout ?? TimeSpan.FromSeconds(30),
+            XtreamReadTimeout = xtreamReadTimeout ?? TimeSpan.FromSeconds(30)
+        };
     }
 
     private LiveTvChannelGroupsController Controller(LiveTvChannelGroupsService service)
@@ -937,6 +941,45 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
         await service.RefreshSnapshotAsync(default);
         Assert.Equal(2, attempts);
+    }
+
+    [Fact]
+    public async Task M3uTimeoutPreservesCacheReadsForTheNextRetry()
+    {
+        var other = Channel("m3u_other");
+        var limit = TimeSpan.FromSeconds(5);
+        var secondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecondRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = RecordingHostProxy.Create<ILogger<LiveTvChannelGroupsService>>((method, _) =>
+        {
+            if (method.Name == nameof(ILogger.Log) && secondRead.TrySetResult())
+                releaseSecondRead.Task.WaitAsync(limit).GetAwaiter().GetResult();
+            return null;
+        });
+        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists(),
+            logger: logger, m3uReadTimeout: TimeSpan.FromSeconds(1));
+
+        var refresh = service.RefreshSnapshotAsync(default);
+        try
+        {
+            // The first file has been parsed by the time the missing second file is logged.
+            await secondRead.Task.WaitAsync(limit);
+            await refresh.WaitAsync(limit);
+            AssertPartial(service.GetLineup(_viewer, default));
+
+            // Reopening the first file would return a different label with the same size and timestamp.
+            WriteCache("Kids", 1);
+            WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
+        }
+        finally
+        {
+            releaseSecondRead.TrySetResult();
+            await refresh.WaitAsync(limit);
+        }
+
+        await service.RefreshSnapshotAsync(default);
+
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
     }
 
     [Theory]

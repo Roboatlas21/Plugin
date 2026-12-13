@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -31,6 +32,7 @@ public sealed class LiveTvChannelGroupsService(
     private readonly HashSet<string> _warnedM3uCacheFailures = new(StringComparer.Ordinal);
     private volatile Snapshot? _published;
     private bool _refreshXtreamCache;
+    internal TimeSpan M3uReadTimeout { get; init; } = DefaultTunerReadTimeout;
     internal TimeSpan XtreamReadTimeout { get; init; } = DefaultTunerReadTimeout;
 
     internal ChannelGroupResult? GetLineup(Guid userId, CancellationToken token)
@@ -113,7 +115,7 @@ public sealed class LiveTvChannelGroupsService(
         var m3uConflicts = _m3uReader.StageConflicts(m3u);
         var memberships = new Dictionary<Guid, ChannelGroups>();
         var retryM3u = m3uChannels.Any() && (m3u is null || m3u.MissingTuner);
-        var retryFiles = m3u is { MissingTuner: true } ? m3uFiles : null;
+        var retryFiles = retryM3u ? m3uFiles : null;
         void CollectGroups(Dictionary<Guid, ChannelGroups> groupsByChannel, ChannelGroupReader.ConflictHistory conflicts,
             ChannelGroupSnapshot? snapshot, IEnumerable<LiveTvChannel> channels, bool read)
         {
@@ -210,8 +212,10 @@ public sealed class LiveTvChannelGroupsService(
             Func<bool> importCurrent, CancellationToken token)
     {
         // Cache opens and JSON deserialization can block synchronously. Run them alongside Xtream.
-        var m3uFiles = new Dictionary<string, M3uFile>(StringComparer.Ordinal);
-        var m3uRead = ReadGroupsAsync(_m3uReader, m3uPlaylists.SelectMany(playlist => playlist), DefaultTunerReadTimeout,
+        var m3uFiles = previousM3uFiles is null
+            ? new ConcurrentDictionary<string, M3uFile>(StringComparer.Ordinal)
+            : new ConcurrentDictionary<string, M3uFile>(previousM3uFiles, StringComparer.Ordinal);
+        var m3uRead = ReadGroupsAsync(_m3uReader, m3uPlaylists.SelectMany(playlist => playlist), M3uReadTimeout,
             (snapshot, sourceToken) => Task.Run(
                 () => ReadM3uAsync(snapshot, m3uPlaylists, import, previousM3uFiles, m3uFiles, sourceToken), sourceToken),
             importCurrent, token);
@@ -219,8 +223,11 @@ public sealed class LiveTvChannelGroupsService(
             (snapshot, sourceToken) => ReadXtreamAsync(snapshot, importCurrent, sourceToken), importCurrent, token);
         await Task.WhenAll(m3uRead, xtreamRead);
         var m3u = await m3uRead;
-        // A timed-out read can still be changing its file list.
-        return (m3u, await xtreamRead, m3u is not null ? m3uFiles : null);
+        // Keep a copy of completed reads if the timed-out worker can still change its file list.
+        IReadOnlyDictionary<string, M3uFile> completedFiles = m3u is null
+            ? new Dictionary<string, M3uFile>(m3uFiles.ToArray(), StringComparer.Ordinal)
+            : m3uFiles;
+        return (m3u, await xtreamRead, completedFiles);
     }
 
     private async Task<ChannelGroupSnapshot?> ReadGroupsAsync(ChannelGroupReader reader, IEnumerable<LiveTvChannel> channels,
@@ -274,7 +281,7 @@ public sealed class LiveTvChannelGroupsService(
 
     private async Task ReadM3uAsync(ChannelGroupSnapshot result, ILookup<Guid?, LiveTvChannel> importedPlaylists,
         GuideImportState? import, IReadOnlyDictionary<string, M3uFile>? previousFiles,
-        Dictionary<string, M3uFile> readFiles, CancellationToken token)
+        ConcurrentDictionary<string, M3uFile> readFiles, CancellationToken token)
     {
         LiveTvOptions options;
         try
@@ -350,7 +357,7 @@ public sealed class LiveTvChannelGroupsService(
 
     private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, M3uPlaylist? playlist,
         GuideImportState? import, IReadOnlyDictionary<string, M3uFile>? previousFiles,
-        Dictionary<string, M3uFile> readFiles, CancellationToken token)
+        ConcurrentDictionary<string, M3uFile> readFiles, CancellationToken token)
     {
         if (string.IsNullOrEmpty(host.Id) || Path.GetFileName(host.Id) != host.Id) return null;
         // Prefer Jellyfin's native channel groups once available and keep this cache as a fallback.
@@ -380,6 +387,7 @@ public sealed class LiveTvChannelGroupsService(
             cache.Refresh();
             if (!cache.Exists || cache.LastWriteTimeUtc != written || cache.Length != length) return null;
             var channels = ReadImportedChannels(bytes);
+            token.ThrowIfCancellationRequested();
             readFiles[path] = new(written, length, channels, playlist);
             return channels;
         }

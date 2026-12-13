@@ -707,10 +707,10 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         await service.RefreshSnapshotAsync(default);
         AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
 
+        // Keep the first cache's size and timestamp unchanged so reading it again would return a different label.
+        WriteCache("Kids", 1);
         WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
-        // The retry can stat the first cache, but cannot reopen it while this handle is held.
-        using (File.Open(Path.Combine(_cache.FullName, "first_channels"), FileMode.Open, FileAccess.Read, FileShare.None))
-            await service.RefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
 
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
         await service.RefreshSnapshotAsync(default);

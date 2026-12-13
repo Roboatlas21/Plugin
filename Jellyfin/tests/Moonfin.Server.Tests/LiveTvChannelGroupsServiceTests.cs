@@ -535,6 +535,32 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "New import"));
     }
 
+    [Theory]
+    [InlineData(TaskCompletionStatus.Failed)]
+    [InlineData(TaskCompletionStatus.Cancelled)]
+    public async Task FirstUnsuccessfulRefreshCanRecoverAfterAnEmptyStartupSnapshot(TaskCompletionStatus status)
+    {
+        var hasChannels = false;
+        using var service = Service(_ => hasChannels ? [_m3u, _native] : [], initializeGuide: false);
+        _import = null!;
+        await service.RefreshSnapshotAsync(default);
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
+
+        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+        hasChannels = true;
+        _tunerReady = true;
+        WriteCache("Sports", 1);
+        _import = new TaskResult
+        {
+            StartTimeUtc = _start,
+            EndTimeUtc = _start.AddMinutes(5),
+            Status = status
+        };
+        await service.RefreshSnapshotAsync(default);
+
+        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "New"));
+    }
+
     [Fact]
     public async Task RestartWithoutGuideHistoryRecoversGroupsFromTheCache()
     {

@@ -79,7 +79,9 @@ public sealed class LiveTvChannelGroupsService(
         if (!initial.Ready || (initial.Successful && initial.CompletedAt <= 0)) return;
 
         var sameImport = previous?.Import == initial ? previous : null;
-        if (!initial.Successful && previous is not null && sameImport is null) return;
+        // An empty startup snapshot has no groups to preserve if the first import fails.
+        if (!initial.Successful && sameImport is null && previous is not null &&
+            (previous.Import.Successful || previous.Channels.Count != 0)) return;
 
         // An observed refresh can complete earlier on the wall clock after a clock correction.
         if (previous is { Import.Successful: true } && previous.Import.Generation == initial.Generation &&

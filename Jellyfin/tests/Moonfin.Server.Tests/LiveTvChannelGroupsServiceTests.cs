@@ -440,10 +440,21 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     [Theory]
     [InlineData(TaskCompletionStatus.Failed)]
     [InlineData(TaskCompletionStatus.Cancelled)]
-    public async Task RestartAfterAnUnsuccessfulRefreshRecoversGroupsWithoutPluginFiles(TaskCompletionStatus status)
+    public async Task RestartAfterAnUnsuccessfulRefreshPublishesM3uWhileXtreamIsStillLoading(TaskCompletionStatus status)
     {
         var showViewerChannels = true;
-        using var restarted = Service(id => id == _viewer && !showViewerChannels ? [] : [_m3u, _native]);
+        var serverLookups = 0;
+        var viewerLookups = 0;
+        using var restarted = Service(id =>
+        {
+            if (id == _viewer)
+            {
+                viewerLookups++;
+                return showViewerChannels ? [_m3u, _native] : [];
+            }
+            serverLookups++;
+            return [_m3u, _native];
+        });
         _import = new TaskResult
         {
             StartTimeUtc = _import.EndTimeUtc,
@@ -451,17 +462,71 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             Status = status
         };
         WriteCache("Sports", 11);
-        await restarted.RefreshSnapshotAsync(default);
 
-        var response = Assert.IsType<OkObjectResult>(Controller(restarted).Get(default));
-        var lineup = Assert.IsType<ChannelGroupResult>(response.Value);
-        AssertPartial(lineup, (_m3u, "Sports"));
-        Assert.Equal(2, lineup.Channels.Length);
-        Assert.Equal(0, _calls);
+        var limit = TimeSpan.FromSeconds(5);
+        var refresh = restarted.RefreshSnapshotAsync(default);
+        try
+        {
+            Assert.Same(_started.Task, await Task.WhenAny(_started.Task, refresh).WaitAsync(limit));
+            Assert.False(refresh.IsCompleted);
+
+            var response = Assert.IsType<OkObjectResult>(Controller(restarted).Get(default));
+            var lineup = Assert.IsType<ChannelGroupResult>(response.Value);
+            AssertPartial(lineup, (_m3u, "Sports"));
+            Assert.Equal(2, lineup.Channels.Length);
+            Assert.Equal(1, viewerLookups);
+        }
+        finally
+        {
+            _pending.TrySetResult(Stations("Movies"));
+            await refresh.WaitAsync(limit);
+        }
+
+        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "Movies"));
+        await restarted.RefreshSnapshotAsync(default);
+        Assert.Equal(1, _calls);
+        Assert.Equal(1, serverLookups);
         Assert.False(Directory.Exists(Path.Combine(_cache.FullName, "Moonfin")));
 
         showViewerChannels = false;
         Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
+    }
+
+    [Fact]
+    public async Task XtreamStartupRecoveryCannotPublishAfterTheGuideChanges()
+    {
+        using var restarted = Service(_ => [_m3u, _native]);
+        _import.Status = TaskCompletionStatus.Failed;
+
+        var limit = TimeSpan.FromSeconds(5);
+        var recovery = restarted.RefreshSnapshotAsync(default);
+        try
+        {
+            Assert.Same(_started.Task, await Task.WhenAny(_started.Task, recovery).WaitAsync(limit));
+            _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+            _importState = TaskState.Running;
+        }
+        finally
+        {
+            _pending.TrySetResult(Stations("Old import"));
+            await recovery.WaitAsync(limit);
+        }
+
+        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _tunerReady = true;
+        _readyXtreamChannels = Stations("New import");
+        WriteCache("Sports", 6);
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.EndTimeUtc,
+            EndTimeUtc = _start.AddMinutes(10),
+            Status = TaskCompletionStatus.Completed
+        };
+        _importState = TaskState.Idle;
+        await restarted.RefreshSnapshotAsync(default);
+
+        AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "New import"));
     }
 
     [Fact]

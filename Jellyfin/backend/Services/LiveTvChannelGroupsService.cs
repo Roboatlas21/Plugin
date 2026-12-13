@@ -86,7 +86,8 @@ public sealed class LiveTvChannelGroupsService(
         // Keep that policy for retries of the same lineup. A new successful import still has its own cache window.
         var useCachedM3u = !initial.Successful || (sameImport?.UseCachedM3u ?? (previous is null && initial.Generation == 0));
         var readM3u = sameImport?.RetryM3u ?? true;
-        var readXtream = initial.Successful && (sameImport?.RetryXtream ?? true);
+        // A failed refresh can still leave Xtream stations in Jellyfin's lineup at startup.
+        var readXtream = initial.CompletedAt > 0 && (sameImport?.RetryXtream ?? true);
         if (!readM3u && !readXtream) return;
 
         bool ImportCurrent() => _guideImport.State() == initial;
@@ -104,15 +105,17 @@ public sealed class LiveTvChannelGroupsService(
             m3uChannels = [];
         }
         var m3uPlaylists = m3uChannels.ToLookup(channel => GetM3uPlaylistPrefix(channel.ExternalId));
-        var (m3u, xtream, m3uFiles) = await ReadSnapshotsAsync(m3uPlaylists, xtreamChannels,
+        var recoverXtream = !initial.Successful && xtreamChannels.Any();
+        var (m3u, xtream, m3uFiles) = await ReadSnapshotsAsync(m3uPlaylists, recoverXtream ? [] : xtreamChannels,
             useCachedM3u ? null : initial, sameImport?.M3uFiles, ImportCurrent, token);
         if (!ImportCurrent()) return;
 
         var m3uConflicts = _m3uReader.StageConflicts(m3u);
-        var xtreamConflicts = _xtreamReader.StageConflicts(xtream);
         var memberships = new Dictionary<Guid, ChannelGroups>();
-        void CollectGroups(ChannelGroupReader.ConflictHistory conflicts, ChannelGroupSnapshot? snapshot,
-            IEnumerable<LiveTvChannel> channels, bool read)
+        var retryM3u = m3uChannels.Any() && (m3u is null || m3u.MissingTuner);
+        var retryFiles = m3u is { MissingTuner: true } ? m3uFiles : null;
+        void CollectGroups(Dictionary<Guid, ChannelGroups> groupsByChannel, ChannelGroupReader.ConflictHistory conflicts,
+            ChannelGroupSnapshot? snapshot, IEnumerable<LiveTvChannel> channels, bool read)
         {
             foreach (var channel in channels)
             {
@@ -121,7 +124,7 @@ public sealed class LiveTvChannelGroupsService(
                 var groups = snapshot?.GetVerifiedGroups(channel.ExternalId, out playlist);
                 if (groups is not null)
                 {
-                    memberships[channel.Id] = new(channel.ExternalId, name, groups, playlist);
+                    groupsByChannel[channel.Id] = new(channel.ExternalId, name, groups, playlist);
                     continue;
                 }
                 if (previous?.Find(channel.Id, channel.ExternalId, name,
@@ -133,13 +136,46 @@ public sealed class LiveTvChannelGroupsService(
                     conflicts.CanReusePreviousGroups(channel.ExternalId) &&
                     snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups, saved.Playlist);
                 if (!read || reusable)
-                    memberships[channel.Id] = saved.Name == name && saved.Verified == verified
+                    groupsByChannel[channel.Id] = saved.Name == name && saved.Verified == verified
                         ? saved : saved with { Name = name, Verified = verified };
             }
         }
 
-        CollectGroups(m3uConflicts, m3u, channelsByXtream[false], readM3u);
-        CollectGroups(xtreamConflicts, xtream, channelsByXtream[true], readXtream);
+        void PublishSnapshot(Snapshot snapshot, ChannelGroupReader.ConflictHistory xtreamConflicts, bool refreshXtreamCache = false)
+        {
+            token.ThrowIfCancellationRequested();
+            _guideImport.PublishIfCurrent(initial, () =>
+            {
+                token.ThrowIfCancellationRequested();
+                _m3uReader.PublishedConflicts = m3uConflicts;
+                _xtreamReader.PublishedConflicts = xtreamConflicts;
+                if (refreshXtreamCache) _refreshXtreamCache = true;
+                _published = snapshot;
+            });
+        }
+
+        CollectGroups(memberships, m3uConflicts, m3u, channelsByXtream[false], readM3u);
+        if (recoverXtream)
+        {
+            // Publish a separate copy before the provider call so viewers can use the M3U groups immediately.
+            if (m3uChannels.Any())
+            {
+                var readyGroups = new Dictionary<Guid, ChannelGroups>(memberships);
+                var knownXtreamConflicts = _xtreamReader.PublishedConflicts;
+                CollectGroups(readyGroups, knownXtreamConflicts, null, channelsByXtream[true], read: false);
+                PublishSnapshot(new Snapshot(initial, readyGroups, retryM3u, RetryXtream: true,
+                    M3uFiles: retryFiles, UseCachedM3u: useCachedM3u, RetainedXtreamGroups: sameImport?.RetainedXtreamGroups),
+                    knownXtreamConflicts);
+            }
+
+            xtream = await ReadGroupsAsync(_xtreamReader, xtreamChannels, XtreamReadTimeout,
+                (snapshot, sourceToken) => Task.Run(() => ReadXtreamAsync(snapshot, ImportCurrent, sourceToken), sourceToken),
+                ImportCurrent, token);
+            if (!ImportCurrent()) return;
+        }
+
+        var xtreamConflicts = _xtreamReader.StageConflicts(xtream);
+        CollectGroups(memberships, xtreamConflicts, xtream, channelsByXtream[true], readXtream);
 
         // An adapter category failure looks like an ungrouped station. Probe once for the first Xtream
         // lineup or when all known Xtream labels disappear, then allow an ungrouped lineup to settle.
@@ -160,20 +196,12 @@ public sealed class LiveTvChannelGroupsService(
             }
         }
         var snapshot = new Snapshot(initial, memberships,
-            RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
+            RetryM3u: retryM3u,
             RetryXtream: recheckXtreamCategories || (xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)),
-            M3uFiles: m3u is { MissingTuner: true } ? m3uFiles : null,
+            M3uFiles: retryFiles,
             UseCachedM3u: useCachedM3u,
             RetainedXtreamGroups: retainedXtreamGroups);
-        token.ThrowIfCancellationRequested();
-        _guideImport.PublishIfCurrent(initial, () =>
-        {
-            token.ThrowIfCancellationRequested();
-            _m3uReader.PublishedConflicts = m3uConflicts;
-            _xtreamReader.PublishedConflicts = xtreamConflicts;
-            if (recheckXtreamCategories) _refreshXtreamCache = true;
-            _published = snapshot;
-        });
+        PublishSnapshot(snapshot, xtreamConflicts, recheckXtreamCategories);
     }
 
     private async Task<(ChannelGroupSnapshot? M3u, ChannelGroupSnapshot? Xtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles)>
@@ -181,44 +209,46 @@ public sealed class LiveTvChannelGroupsService(
             GuideImportState? import, IReadOnlyDictionary<string, M3uFile>? previousM3uFiles,
             Func<bool> importCurrent, CancellationToken token)
     {
-        async Task<ChannelGroupSnapshot?> ReadGroupsAsync(ChannelGroupReader reader, IEnumerable<LiveTvChannel> channels,
-            TimeSpan timeout, Func<ChannelGroupSnapshot, CancellationToken, Task> read)
-        {
-            if (!channels.Any()) return null;
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(timeout);
-            var sourceRead = reader.ReadAsync(channels.Select(c => c.ExternalId), importCurrent, read, deadline.Token);
-            try
-            {
-                return await sourceRead.WaitAsync(deadline.Token);
-            }
-            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
-            {
-                return null;
-            }
-            finally
-            {
-                if (deadline.IsCancellationRequested)
-                {
-                    // A tuner that ignores cancellation can fault after the refresh worker stops waiting.
-                    _ = sourceRead.ContinueWith(failed => logger.LogDebug(failed.Exception, "Could not complete the Live TV channel group read"),
-                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                        TaskScheduler.Default);
-                }
-            }
-        }
-
         // Cache opens and JSON deserialization can block synchronously. Run them alongside Xtream.
         var m3uFiles = new Dictionary<string, M3uFile>(StringComparer.Ordinal);
         var m3uRead = ReadGroupsAsync(_m3uReader, m3uPlaylists.SelectMany(playlist => playlist), DefaultTunerReadTimeout,
             (snapshot, sourceToken) => Task.Run(
-                () => ReadM3uAsync(snapshot, m3uPlaylists, import, previousM3uFiles, m3uFiles, sourceToken), sourceToken));
+                () => ReadM3uAsync(snapshot, m3uPlaylists, import, previousM3uFiles, m3uFiles, sourceToken), sourceToken),
+            importCurrent, token);
         var xtreamRead = ReadGroupsAsync(_xtreamReader, xtreamChannels, XtreamReadTimeout,
-            (snapshot, sourceToken) => ReadXtreamAsync(snapshot, importCurrent, sourceToken));
+            (snapshot, sourceToken) => ReadXtreamAsync(snapshot, importCurrent, sourceToken), importCurrent, token);
         await Task.WhenAll(m3uRead, xtreamRead);
         var m3u = await m3uRead;
         // A timed-out read can still be changing its file list.
         return (m3u, await xtreamRead, m3u is not null ? m3uFiles : null);
+    }
+
+    private async Task<ChannelGroupSnapshot?> ReadGroupsAsync(ChannelGroupReader reader, IEnumerable<LiveTvChannel> channels,
+        TimeSpan timeout, Func<ChannelGroupSnapshot, CancellationToken, Task> read, Func<bool> importCurrent,
+        CancellationToken token)
+    {
+        if (!channels.Any()) return null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(timeout);
+        var sourceRead = reader.ReadAsync(channels.Select(c => c.ExternalId), importCurrent, read, deadline.Token);
+        try
+        {
+            return await sourceRead.WaitAsync(deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            if (deadline.IsCancellationRequested)
+            {
+                // A tuner that ignores cancellation can fault after the refresh worker stops waiting.
+                _ = sourceRead.ContinueWith(failed => logger.LogDebug(failed.Exception, "Could not complete the Live TV channel group read"),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
+        }
     }
 
     // Jellyfin lists its built-in tuners under the service name "Emby".

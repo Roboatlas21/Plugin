@@ -90,8 +90,8 @@ public sealed class LiveTvChannelGroupsService(
         // Keep that policy for retries of the same lineup. A new successful import still has its own cache window.
         var useCachedM3u = !initial.Successful || (sameImport?.UseCachedM3u ?? (previous is null && initial.Generation == 0));
         var readM3u = sameImport?.RetryM3u ?? true;
-        // A failed refresh can still leave Xtream stations in Jellyfin's lineup at startup.
-        var readXtream = initial.CompletedAt > 0 && (sameImport?.RetryXtream ?? true);
+        // Recover existing Xtream stations even when guide history is missing or records a failed refresh.
+        var readXtream = sameImport?.RetryXtream ?? true;
         if (!readM3u && !readXtream) return;
 
         bool ImportCurrent() => _guideImport.State() == initial;

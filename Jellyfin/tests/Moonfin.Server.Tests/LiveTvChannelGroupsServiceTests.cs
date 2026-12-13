@@ -562,14 +562,16 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task RestartWithoutGuideHistoryRecoversGroupsFromTheCache()
+    public async Task RestartWithoutGuideHistoryRecoversM3uAndXtreamGroups()
     {
-        using var restarted = Service(_ => [_m3u]);
+        using var restarted = Service(_ => [_m3u, _native]);
         _import = null!;
+        _tunerReady = true;
 
         await restarted.RefreshSnapshotAsync(default);
 
-        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"));
+        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
+        Assert.Equal(1, _calls);
     }
 
     [Theory]

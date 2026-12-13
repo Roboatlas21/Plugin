@@ -1,8 +1,12 @@
 name: Build
 
 on:
-  push:
-    branches: [ci/jellyfin-test-3.1.1.11-59f5c2c]
+  workflow_dispatch:
+    inputs:
+      build_branch:
+        description: 'Source commit to build'
+        required: true
+        type: string
   pull_request:
     branches: [master]
 
@@ -17,6 +21,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.build_branch }}
+          persist-credentials: false
 
       - name: Read Jellyfin version and ABI
         id: jf_meta
@@ -213,9 +220,12 @@ jobs:
           echo "| **Jellyfin** | \`${{ steps.jf_meta.outputs.version }}\` | \`${{ steps.jf_package.outputs.zip_name }}\` (MD5 \`${{ steps.jf_package.outputs.checksum }}\`) |" >> $GITHUB_STEP_SUMMARY
           echo "| **Emby** | \`${{ steps.emby_build.outputs.version }}\` | \`${{ steps.emby_build.outputs.zip_name }}\` |" >> $GITHUB_STEP_SUMMARY
 
+  go_checks:
+    uses: ./.github/workflows/moonbase-go.yml
+
   jellyfin_test_package:
     name: Package Jellyfin test release
-    needs: build
+    needs: [build, go_checks]
     runs-on: ubuntu-26.04
     env:
       SOURCE_SHA: '59f5c2c417196446cb6ea25a9a58bd3fafd78a47'

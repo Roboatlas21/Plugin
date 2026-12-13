@@ -79,14 +79,9 @@ public sealed class LiveTvChannelGroupsService(
         if (!initial.Ready || (initial.Successful && initial.CompletedAt <= 0)) return;
 
         var sameImport = previous?.Import == initial ? previous : null;
-        var retry = sameImport;
-        if (!initial.Successful && retry is null && previous is not null)
-        {
-            if (previous.Import.Successful) return;
-            // Keep unfinished startup reads pending across failed runs, without rereading a settled tuner.
-            if (previous.RetryM3u || previous.RetryXtream) retry = previous;
-            else if (previous.Channels.Count != 0) return;
-        }
+        var resumedRecovery = !initial.Successful && sameImport is null ? previous : null;
+        if (resumedRecovery is { Import.Successful: true }) return;
+        var retry = sameImport ?? resumedRecovery;
 
         // An observed refresh can complete earlier on the wall clock after a clock correction.
         if (previous is { Import.Successful: true } && previous.Import.Generation == initial.Generation &&
@@ -97,7 +92,7 @@ public sealed class LiveTvChannelGroupsService(
         var readM3u = retry?.RetryM3u ?? true;
         // Recover existing Xtream stations even when guide history is missing or records a failed refresh.
         var readXtream = retry?.RetryXtream ?? true;
-        if (!readM3u && !readXtream) return;
+        if (!readM3u && !readXtream && resumedRecovery is null) return;
 
         bool ImportCurrent() => _guideImport.State() == initial;
         // Read the server lineup once to cover viewers who haven't opened the guide yet.
@@ -106,6 +101,14 @@ public sealed class LiveTvChannelGroupsService(
         if (!ImportCurrent()) return;
 
         var channelsByXtream = GroupCapableChannels(allChannels).ToLookup(channel => IsNativeXtreamChannel(channel.ExternalId));
+        if (resumedRecovery is not null)
+        {
+            // Jellyfin may have imported more stations before the guide run failed.
+            bool HasNewChannels(bool xtream) => channelsByXtream[xtream].Any(channel =>
+                resumedRecovery.Find(channel.Id, channel.ExternalId, channel.Name) is null);
+            readM3u |= HasNewChannels(false);
+            readXtream |= HasNewChannels(true);
+        }
         var m3uChannels = readM3u ? channelsByXtream[false] : [];
         var xtreamChannels = readXtream ? channelsByXtream[true] : [];
         if (!useCachedM3u && !initial.HasValidTimeWindow && m3uChannels.Any())

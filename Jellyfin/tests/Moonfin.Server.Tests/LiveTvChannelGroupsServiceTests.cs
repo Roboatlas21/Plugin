@@ -581,6 +581,33 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnotherFailedGuideRunCanRecoverNewlyImportedStations()
+    {
+        var tuners = SeparatePlaylists();
+        _m3u.ExternalId = $"m3u_{tuners[0].Url.GetMD5():N}{Guid.NewGuid():N}";
+        var other = Channel($"m3u_{tuners[1].Url.GetMD5():N}{Guid.NewGuid():N}");
+        var hasNewChannels = false;
+        using var restarted = Service(_ => hasNewChannels ? [_m3u, other, _native] : [_m3u], configuredTuners: tuners);
+        _import.Status = TaskCompletionStatus.Failed;
+        await restarted.RefreshSnapshotAsync(default);
+        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"));
+
+        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+        hasNewChannels = true;
+        _tunerReady = true;
+        WriteHostCache("second", other, "Sports", _start.AddMinutes(6));
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.EndTimeUtc,
+            EndTimeUtc = _start.AddMinutes(10),
+            Status = TaskCompletionStatus.Cancelled
+        };
+        await restarted.RefreshSnapshotAsync(default);
+
+        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"), (other, "Sports"), (_native, "New"));
+    }
+
+    [Fact]
     public async Task RestartWithoutGuideHistoryRecoversM3uAndXtreamGroups()
     {
         using var restarted = Service(_ => [_m3u, _native]);

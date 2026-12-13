@@ -9,6 +9,15 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.12",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.12/Moonfin.Server-3.1.1.12.zip",
+        "checksum": "E24199C676671DBACBCADC14AFD0DFDB",
+        "changelog": "Show M3U groups while Xtream loads after a restart, and preserve the original spacing in Live TV group names.",
+        "timestamp": "2026-12-13T18:13:10Z",
+        "dependencies": []
+      },
+      {
         "version": "3.1.1.11",
         "targetAbi": "10.10.0.0",
         "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.11/Moonfin.Server-3.1.1.11.zip",

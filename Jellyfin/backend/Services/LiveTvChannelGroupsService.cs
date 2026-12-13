@@ -31,6 +31,8 @@ public sealed class LiveTvChannelGroupsService(
     private readonly HashSet<string> _warnedM3uCacheFailures = new(StringComparer.Ordinal);
     private volatile Snapshot? _published;
     private bool _refreshXtreamCache;
+    private bool _attemptedM3uRecovery;
+    private string? _savedM3uFingerprint;
     internal TimeSpan XtreamReadTimeout { get; init; } = DefaultTunerReadTimeout;
 
     internal ChannelGroupResult? GetLineup(Guid userId, CancellationToken token)
@@ -39,7 +41,7 @@ public sealed class LiveTvChannelGroupsService(
         if (snapshot is null) return null;
 
         var initialImport = snapshot.Import;
-        var settled = _guideImport.IsSettled(initialImport);
+        var settled = initialImport.Successful && _guideImport.IsSettled(initialImport);
         var query = new LiveTvChannelQuery { UserId = userId, AddCurrentProgram = false };
         var options = new DtoOptions(false) { EnableImages = true, EnableUserData = true, AddCurrentProgram = false };
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
@@ -74,14 +76,24 @@ public sealed class LiveTvChannelGroupsService(
         token.ThrowIfCancellationRequested();
         var initial = _guideImport.State();
         var previous = _published;
-        if (!initial.Ready || !initial.Successful || initial.CompletedAt <= 0) return;
+        if (!initial.Ready || initial.CompletedAt <= 0) return;
+
+        var recovering = !initial.Successful;
+        string? expectedFingerprint = null;
+        if (recovering)
+        {
+            if (previous is not null || _attemptedM3uRecovery) return;
+            _attemptedM3uRecovery = true;
+            expectedFingerprint = await ReadM3uFingerprintAsync(token);
+            if (expectedFingerprint is null) return;
+        }
 
         // An observed refresh can complete earlier on the wall clock after a clock correction.
-        if (previous is not null && previous.Import.Generation == initial.Generation &&
+        if (previous is { Import.Successful: true } && previous.Import.Generation == initial.Generation &&
             previous.Import.CompletedAt > initial.CompletedAt) return;
         var sameImport = previous?.Import == initial ? previous : null;
         var readM3u = sameImport?.RetryM3u ?? true;
-        var readXtream = sameImport?.RetryXtream ?? true;
+        var readXtream = !recovering && (sameImport?.RetryXtream ?? true);
         if (!readM3u && !readXtream) return;
 
         bool ImportCurrent() => _guideImport.State() == initial;
@@ -93,15 +105,19 @@ public sealed class LiveTvChannelGroupsService(
         var channelsByXtream = GroupCapableChannels(allChannels).ToLookup(channel => IsNativeXtreamChannel(channel.ExternalId));
         var m3uChannels = readM3u ? channelsByXtream[false] : [];
         var xtreamChannels = readXtream ? channelsByXtream[true] : [];
-        if (!initial.HasValidTimeWindow && m3uChannels.Any())
+        if (!recovering && !initial.HasValidTimeWindow && m3uChannels.Any())
         {
             logger.LogWarning("M3U channel groups require another Jellyfin guide refresh because the last refresh ended before it started");
             m3uChannels = [];
         }
-        var (m3u, xtream, m3uFiles) = await ReadSnapshotsAsync(m3uChannels, xtreamChannels, sameImport?.M3uFiles, ImportCurrent, token);
+        var (m3u, xtream, m3uFiles) = await ReadSnapshotsAsync(m3uChannels, xtreamChannels,
+            recovering ? null : initial, sameImport?.M3uFiles, ImportCurrent, token);
         if (!ImportCurrent()) return;
 
         var m3uConflicts = _m3uReader.StageConflicts(m3u);
+        var fingerprint = m3u is { HasVerifiedLineup: true } && m3uFiles is { Count: > 0 }
+            ? FingerprintM3u(m3uChannels, m3uFiles) : null;
+        if (recovering && fingerprint != expectedFingerprint) return;
         var xtreamConflicts = _xtreamReader.StageConflicts(xtream);
         var memberships = new Dictionary<Guid, ChannelGroups>();
         void CollectGroups(ChannelGroupReader.ConflictHistory conflicts, ChannelGroupSnapshot? snapshot,
@@ -145,7 +161,7 @@ public sealed class LiveTvChannelGroupsService(
         var snapshot = new Snapshot(initial, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
             RetryXtream: recheckXtreamCategories || (xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)),
-            M3uFiles: m3uFiles);
+            M3uFiles: m3u is { MissingTuner: true } ? m3uFiles : null);
         token.ThrowIfCancellationRequested();
         _guideImport.PublishIfCurrent(initial, () =>
         {
@@ -155,11 +171,15 @@ public sealed class LiveTvChannelGroupsService(
             if (recheckXtreamCategories) _refreshXtreamCache = true;
             _published = snapshot;
         });
+
+        if (!recovering && readM3u && ReferenceEquals(_published, snapshot))
+            await SaveM3uFingerprintAsync(fingerprint ?? string.Empty, token);
     }
 
     private async Task<(ChannelGroupSnapshot? M3u, ChannelGroupSnapshot? Xtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles)>
         ReadSnapshotsAsync(IEnumerable<LiveTvChannel> m3uChannels, IEnumerable<LiveTvChannel> xtreamChannels,
-            IReadOnlyDictionary<string, M3uFile>? previousM3uFiles, Func<bool> importCurrent, CancellationToken token)
+            GuideImportState? import, IReadOnlyDictionary<string, M3uFile>? previousM3uFiles,
+            Func<bool> importCurrent, CancellationToken token)
     {
         async Task<ChannelGroupSnapshot?> ReadGroupsAsync(ChannelGroupReader reader, IEnumerable<LiveTvChannel> channels,
             TimeSpan timeout, Func<ChannelGroupSnapshot, CancellationToken, Task> read)
@@ -191,13 +211,13 @@ public sealed class LiveTvChannelGroupsService(
         // Cache opens and JSON deserialization can block synchronously. Run them alongside Xtream.
         var m3uFiles = new Dictionary<string, M3uFile>(StringComparer.Ordinal);
         var m3uRead = ReadGroupsAsync(_m3uReader, m3uChannels, DefaultTunerReadTimeout,
-            (snapshot, sourceToken) => Task.Run(() => ReadM3uAsync(snapshot, previousM3uFiles, m3uFiles, sourceToken), sourceToken));
+            (snapshot, sourceToken) => Task.Run(() => ReadM3uAsync(snapshot, import, previousM3uFiles, m3uFiles, sourceToken), sourceToken));
         var xtreamRead = ReadGroupsAsync(_xtreamReader, xtreamChannels, XtreamReadTimeout,
             (snapshot, sourceToken) => ReadXtreamAsync(snapshot, importCurrent, sourceToken));
         await Task.WhenAll(m3uRead, xtreamRead);
         var m3u = await m3uRead;
-        // Retain parsed rows only after a completed read that still needs to retry some files.
-        return (m3u, await xtreamRead, m3u is { MissingTuner: true } ? m3uFiles : null);
+        // A timed-out read can still be changing its file list.
+        return (m3u, await xtreamRead, m3u is not null ? m3uFiles : null);
     }
 
     // Jellyfin lists its built-in tuners under the service name "Emby".
@@ -221,16 +241,9 @@ public sealed class LiveTvChannelGroupsService(
         return (IReadOnlyList<BaseItemDto>)method.Invoke(dtos, args)!;
     }
 
-    private async Task ReadM3uAsync(ChannelGroupSnapshot result, IReadOnlyDictionary<string, M3uFile>? previousFiles,
-        Dictionary<string, M3uFile> readFiles, CancellationToken token)
+    private async Task ReadM3uAsync(ChannelGroupSnapshot result, GuideImportState? import,
+        IReadOnlyDictionary<string, M3uFile>? previousFiles, Dictionary<string, M3uFile> readFiles, CancellationToken token)
     {
-        var worker = tasks.ScheduledTasks.FirstOrDefault(task => task.ScheduledTask.Key == RefreshGuideTaskKey);
-        var import = worker?.LastExecutionResult;
-        if (worker != null && import?.Status != TaskCompletionStatus.Completed)
-        {
-            result.MissingTuner = true;
-            return;
-        }
         LiveTvOptions options;
         try
         {
@@ -308,7 +321,7 @@ public sealed class LiveTvChannelGroupsService(
         return playlists;
     }
 
-    private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, TaskResult? import,
+    private async Task<ImportedM3uChannel[]?> ReadM3uCacheAsync(TunerHostInfo host, GuideImportState? import,
         IReadOnlyDictionary<string, M3uFile>? previousFiles, Dictionary<string, M3uFile> readFiles, CancellationToken token)
     {
         if (string.IsNullOrEmpty(host.Id) || Path.GetFileName(host.Id) != host.Id) return null;
@@ -326,7 +339,7 @@ public sealed class LiveTvChannelGroupsService(
 
             // Other Jellyfin operations can rewrite the cache without importing the lineup.
             var written = cache.LastWriteTimeUtc;
-            if (import != null && (written < import.StartTimeUtc || written > import.EndTimeUtc)) return null;
+            if (import != null && (written.Ticks < import.StartedAt || written.Ticks > import.CompletedAt)) return null;
             var length = cache.Length;
             if (previousFiles?.GetValueOrDefault(path) is { } previous &&
                 previous.WrittenAt == written && previous.Length == length)
@@ -339,13 +352,71 @@ public sealed class LiveTvChannelGroupsService(
             cache.Refresh();
             if (!cache.Exists || cache.LastWriteTimeUtc != written || cache.Length != length) return null;
             var channels = ReadImportedChannels(bytes);
-            readFiles[path] = new(written, length, channels);
+            readFiles[path] = new(written, length, channels, SHA256.HashData(bytes));
             return channels;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             LogM3uCacheFailure(host.Id, ex is JsonException ? "the cache file could not be parsed" : "the cache file could not be read", ex);
             return null;
+        }
+    }
+
+    private static string FingerprintM3u(IEnumerable<LiveTvChannel> channels, IReadOnlyDictionary<string, M3uFile> files)
+    {
+        // Bind the exact cache bytes to the imported stations, independently of result ordering.
+        var data = new
+        {
+            Channels = channels.OrderBy(channel => channel.Id).Select(channel => new { channel.Id, channel.ExternalId }),
+            Files = files.OrderBy(file => file.Key, StringComparer.Ordinal)
+                .Select(file => new { Name = Path.GetFileName(file.Key), file.Value.Fingerprint })
+        };
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data)));
+    }
+
+    private string M3uFingerprintPath =>
+        Path.Combine(config.ApplicationPaths.PluginConfigurationsPath, "Moonfin", "m3u-groups.sha256");
+
+    private async Task<string?> ReadM3uFingerprintAsync(CancellationToken token)
+    {
+        try
+        {
+            var file = new FileInfo(M3uFingerprintPath);
+            // A missing or truncated record cannot authorize recovery.
+            return file.Exists && file.Length == 64 ? await File.ReadAllTextAsync(file.FullName, token) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not read the saved M3U cache fingerprint");
+            return null;
+        }
+    }
+
+    private async Task SaveM3uFingerprintAsync(string fingerprint, CancellationToken token)
+    {
+        if (_savedM3uFingerprint == fingerprint) return;
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            var path = M3uFingerprintPath;
+            if (fingerprint.Length == 0)
+            {
+                File.Delete(path);
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, fingerprint, token);
+            }
+            _savedM3uFingerprint = fingerprint;
+        }
+        catch (DirectoryNotFoundException) when (fingerprint.Length == 0)
+        {
+            _savedM3uFingerprint = fingerprint;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not save the M3U cache fingerprint");
         }
     }
 
@@ -520,7 +591,7 @@ public sealed class LiveTvChannelGroupsService(
         }
     }
 
-    private sealed record M3uFile(DateTime WrittenAt, long Length, ImportedM3uChannel[] Channels);
+    private sealed record M3uFile(DateTime WrittenAt, long Length, ImportedM3uChannel[] Channels, byte[] Fingerprint);
 
     private sealed record ImportedM3uChannel(string? Id, string? ChannelGroup);
 }

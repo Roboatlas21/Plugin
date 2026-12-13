@@ -118,11 +118,15 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
-        ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? xtreamReadTimeout = null, Action? onReadImport = null)
+        ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? xtreamReadTimeout = null, Action? onReadImport = null,
+        bool initializeGuide = true)
     {
-        _import.StartTimeUtc = _start;
-        _import.EndTimeUtc = _start.AddMinutes(5);
-        WriteCache("News", 1);
+        if (initializeGuide)
+        {
+            _import.StartTimeUtc = _start;
+            _import.EndTimeUtc = _start.AddMinutes(5);
+            WriteCache("News", 1);
+        }
         LiveTvOptions ReadConfiguration()
         {
             onReadM3u?.Invoke();
@@ -433,6 +437,100 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         {
             await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
         }
+    }
+
+    [Fact]
+    public async Task RestartAfterAFailedRefreshRecoversOnlyVerifiedM3uGroups()
+    {
+        using (var original = Service(_ => [_m3u]))
+            await original.RefreshSnapshotAsync(default);
+
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.EndTimeUtc,
+            EndTimeUtc = _start.AddMinutes(10),
+            Status = TaskCompletionStatus.Failed
+        };
+        var showViewerChannels = true;
+        using var restarted = Service(id => id == _viewer && !showViewerChannels ? [] : [_m3u, _native],
+            initializeGuide: false);
+        await restarted.RefreshSnapshotAsync(default);
+
+        var response = Assert.IsType<OkObjectResult>(Controller(restarted).Get(default));
+        var lineup = Assert.IsType<ChannelGroupResult>(response.Value);
+        AssertPartial(lineup, (_m3u, "News"));
+        Assert.Equal(2, lineup.Channels.Length);
+        Assert.Equal(0, _calls);
+        var fingerprint = Path.Combine(_cache.FullName, "Moonfin", "m3u-groups.sha256");
+        Assert.Matches("^[0-9A-F]{64}$", await File.ReadAllTextAsync(fingerprint));
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(fingerprint)!));
+
+        showViewerChannels = false;
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("changed cache")]
+    [InlineData("missing cache")]
+    [InlineData("changed lineup")]
+    [InlineData("damaged fingerprint")]
+    public async Task FailedRefreshRecoveryRequiresTheSameCacheAndLineup(string changed)
+    {
+        using (var original = Service(_ => [_m3u]))
+            await original.RefreshSnapshotAsync(default);
+
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.EndTimeUtc,
+            EndTimeUtc = _start.AddMinutes(10),
+            Status = TaskCompletionStatus.Failed
+        };
+        var channel = _m3u;
+        switch (changed)
+        {
+            case "changed cache":
+                // Same length and timestamp as the last verified cache.
+                WriteCache("Kids", 1);
+                break;
+            case "missing cache":
+                File.Delete(Path.Combine(_cache.FullName, "first_channels"));
+                break;
+            case "changed lineup":
+                channel = Channel(_m3u.ExternalId);
+                break;
+            case "damaged fingerprint":
+                await File.WriteAllTextAsync(Path.Combine(_cache.FullName, "Moonfin", "m3u-groups.sha256"), "ABC");
+                break;
+        }
+        using var restarted = Service(_ => [channel], initializeGuide: false);
+
+        await restarted.RefreshSnapshotAsync(default);
+
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ANewSuccessfulImportWithoutVerifiedGroupsDiscardsTheOlderFingerprint()
+    {
+        using (var original = Service(_ => [_m3u]))
+        {
+            await original.RefreshSnapshotAsync(default);
+            _import.StartTimeUtc = _import.EndTimeUtc;
+            _import.EndTimeUtc = _start.AddMinutes(10);
+            await original.RefreshSnapshotAsync(default);
+        }
+
+        _import = new TaskResult
+        {
+            StartTimeUtc = _import.EndTimeUtc,
+            EndTimeUtc = _start.AddMinutes(15),
+            Status = TaskCompletionStatus.Failed
+        };
+        using var restarted = Service(_ => [_m3u], initializeGuide: false);
+
+        await restarted.RefreshSnapshotAsync(default);
+
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
     }
 
     [Fact]

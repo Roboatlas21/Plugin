@@ -135,6 +135,8 @@ namespace Moonfin.LiveTv
 
         private bool IsVerified(string id) => !IsAmbiguous(id) && HasExactGroups(id);
 
+        internal bool HasVerifiedLineup => !MissingTuner && _visibleIds.All(IsVerified);
+
         internal string[]? GetVerifiedGroups(string? id) => GetVerifiedGroups(id, out _);
 
         internal string[]? GetVerifiedGroups(string? id, out Guid? playlist)

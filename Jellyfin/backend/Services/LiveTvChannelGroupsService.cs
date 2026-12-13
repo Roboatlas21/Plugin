@@ -79,9 +79,14 @@ public sealed class LiveTvChannelGroupsService(
         if (!initial.Ready || (initial.Successful && initial.CompletedAt <= 0)) return;
 
         var sameImport = previous?.Import == initial ? previous : null;
-        // An empty startup snapshot has no groups to preserve if the first import fails.
-        if (!initial.Successful && sameImport is null && previous is not null &&
-            (previous.Import.Successful || previous.Channels.Count != 0)) return;
+        var retry = sameImport;
+        if (!initial.Successful && retry is null && previous is not null)
+        {
+            if (previous.Import.Successful) return;
+            // Keep unfinished startup reads pending across failed runs, without rereading a settled tuner.
+            if (previous.RetryM3u || previous.RetryXtream) retry = previous;
+            else if (previous.Channels.Count != 0) return;
+        }
 
         // An observed refresh can complete earlier on the wall clock after a clock correction.
         if (previous is { Import.Successful: true } && previous.Import.Generation == initial.Generation &&
@@ -89,9 +94,9 @@ public sealed class LiveTvChannelGroupsService(
         // At startup, readable caches can supply groups for the current stations even if guide history is stale.
         // Keep that policy for retries of the same lineup. A new successful import still has its own cache window.
         var useCachedM3u = !initial.Successful || (sameImport?.UseCachedM3u ?? (previous is null && initial.Generation == 0));
-        var readM3u = sameImport?.RetryM3u ?? true;
+        var readM3u = retry?.RetryM3u ?? true;
         // Recover existing Xtream stations even when guide history is missing or records a failed refresh.
-        var readXtream = sameImport?.RetryXtream ?? true;
+        var readXtream = retry?.RetryXtream ?? true;
         if (!readM3u && !readXtream) return;
 
         bool ImportCurrent() => _guideImport.State() == initial;

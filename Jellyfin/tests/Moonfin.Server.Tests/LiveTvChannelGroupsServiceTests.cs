@@ -507,10 +507,14 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
     }
 
-    [Fact]
-    public async Task XtreamStartupRecoveryCannotPublishAfterTheGuideChanges()
+    [Theory]
+    [InlineData(TaskCompletionStatus.Completed)]
+    [InlineData(TaskCompletionStatus.Failed)]
+    [InlineData(TaskCompletionStatus.Cancelled)]
+    public async Task XtreamStartupRecoveryFollowsTheNewGuideRun(TaskCompletionStatus status)
     {
-        using var restarted = Service(_ => [_m3u, _native]);
+        var m3uReads = 0;
+        using var restarted = Service(_ => [_m3u, _native], onReadM3u: () => Interlocked.Increment(ref m3uReads));
         _import.Status = TaskCompletionStatus.Failed;
 
         var limit = TimeSpan.FromSeconds(5);
@@ -536,12 +540,18 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         {
             StartTimeUtc = _import.EndTimeUtc,
             EndTimeUtc = _start.AddMinutes(10),
-            Status = TaskCompletionStatus.Completed
+            Status = status
         };
         _importState = TaskState.Idle;
         await restarted.RefreshSnapshotAsync(default);
 
-        AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "New import"));
+        if (status == TaskCompletionStatus.Completed)
+            AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "New import"));
+        else
+        {
+            AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New import"));
+            Assert.Equal(1, m3uReads);
+        }
     }
 
     [Theory]

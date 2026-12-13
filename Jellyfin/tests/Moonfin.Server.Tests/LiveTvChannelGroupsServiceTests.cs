@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Jellyfin.Data.Entities;
 using Jellyfin.Data.Events;
@@ -406,12 +405,13 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task WorkerRebuildsGroupsOnStartupFromTheLastSuccessfulGuideRefreshCache(bool cacheMatchesRefresh)
+    [InlineData(-1)]
+    [InlineData(2)]
+    [InlineData(6)]
+    public async Task WorkerRebuildsGroupsOnStartupFromReadableJellyfinCache(int cacheMinute)
     {
         using var service = Service(_ => [_m3u]);
-        WriteCache("Cached before restart", cacheMatchesRefresh ? 2 : 6);
+        WriteCache("Cached before restart", cacheMinute);
         Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
 
         using var started = new CancellationTokenSource();
@@ -425,14 +425,11 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         try
         {
             started.Cancel();
-            var lineup = await WaitForLineupAsync(service, deadline.Token, partial: !cacheMatchesRefresh);
+            var lineup = await WaitForLineupAsync(service, deadline.Token);
             var response = JsonSerializer.SerializeToElement(lineup);
             var channel = Assert.Single(response.GetProperty("channels").EnumerateArray());
             Assert.Equal(_m3u.Id.ToString("N"), channel.GetProperty("Id").GetString());
-            if (cacheMatchesRefresh)
-                Assert.Equal("Cached before restart", Assert.Single(channel.GetProperty("groups").EnumerateArray()).GetString());
-            else
-                Assert.Empty(channel.GetProperty("groups").EnumerateArray());
+            Assert.Equal("Cached before restart", Assert.Single(channel.GetProperty("groups").EnumerateArray()).GetString());
         }
         finally
         {
@@ -440,125 +437,38 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task RestartAfterAFailedRefreshRecoversOnlyVerifiedM3uGroups()
+    [Theory]
+    [InlineData(TaskCompletionStatus.Failed)]
+    [InlineData(TaskCompletionStatus.Cancelled)]
+    public async Task RestartAfterAnUnsuccessfulRefreshRecoversGroupsWithoutPluginFiles(TaskCompletionStatus status)
     {
-        using (var original = Service(_ => [_m3u]))
-            await original.RefreshSnapshotAsync(default);
-
+        var showViewerChannels = true;
+        using var restarted = Service(id => id == _viewer && !showViewerChannels ? [] : [_m3u, _native]);
         _import = new TaskResult
         {
             StartTimeUtc = _import.EndTimeUtc,
             EndTimeUtc = _start.AddMinutes(10),
-            Status = TaskCompletionStatus.Failed
+            Status = status
         };
-        var showViewerChannels = true;
-        using var restarted = Service(id => id == _viewer && !showViewerChannels ? [] : [_m3u, _native],
-            initializeGuide: false);
+        WriteCache("Sports", 11);
         await restarted.RefreshSnapshotAsync(default);
 
         var response = Assert.IsType<OkObjectResult>(Controller(restarted).Get(default));
         var lineup = Assert.IsType<ChannelGroupResult>(response.Value);
-        AssertPartial(lineup, (_m3u, "News"));
+        AssertPartial(lineup, (_m3u, "Sports"));
         Assert.Equal(2, lineup.Channels.Length);
         Assert.Equal(0, _calls);
-        var fingerprint = Path.Combine(_cache.FullName, "Moonfin", "m3u-groups.sha256");
-        Assert.Matches("^[0-9A-F]{64}$", await File.ReadAllTextAsync(fingerprint));
-        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(fingerprint)!));
+        Assert.False(Directory.Exists(Path.Combine(_cache.FullName, "Moonfin")));
 
         showViewerChannels = false;
         Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
     }
 
-    [Theory]
-    [InlineData("changed cache")]
-    [InlineData("missing cache")]
-    [InlineData("changed lineup")]
-    [InlineData("initially missing cache")]
-    [InlineData("missing shared cache")]
-    [InlineData("unrelated row in matching cache")]
-    public async Task FailedRefreshRecoveryIsIndependentAcrossPlaylists(string changed)
-    {
-        var first = Playlist("first", "news.example");
-        var second = Playlist("second", "movies.example");
-        var shared = changed == "missing shared cache";
-        var tuners = shared ? new[] { first, second, Playlist("duplicate", "news.example") } : [first, second];
-        _m3u.ExternalId = $"m3u_{first.Url.GetMD5():N}{Guid.NewGuid():N}";
-        var other = Channel($"m3u_{second.Url.GetMD5():N}{Guid.NewGuid():N}");
-
-        using (var original = Service(_ => [_m3u, other], configuredTuners: tuners))
-        {
-            if (changed != "initially missing cache")
-                WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
-            if (shared) WriteHostCache("duplicate", _m3u, "News", _start.AddMinutes(2));
-            if (changed == "unrelated row in matching cache")
-            {
-                var cachePath = Path.Combine(_cache.FullName, "first_channels");
-                await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(new[]
-                {
-                    new { Id = _m3u.ExternalId, ChannelGroup = "News" },
-                    new { Id = other.ExternalId, ChannelGroup = "Wrong" }
-                }));
-                File.SetLastWriteTimeUtc(cachePath, _start.AddMinutes(1));
-            }
-            await original.RefreshSnapshotAsync(default);
-        }
-
-        _import = new TaskResult
-        {
-            StartTimeUtc = _import.EndTimeUtc,
-            EndTimeUtc = _start.AddMinutes(10),
-            Status = TaskCompletionStatus.Failed
-        };
-        switch (changed)
-        {
-            case "changed cache":
-                WriteHostCache("second", other, "Sports", _start.AddMinutes(2));
-                break;
-            case "changed lineup":
-                other = Channel(other.ExternalId);
-                break;
-            case "missing cache":
-            case "unrelated row in matching cache":
-                File.Delete(Path.Combine(_cache.FullName, "second_channels"));
-                break;
-            case "initially missing cache":
-                WriteHostCache("second", other, "Movies", _start.AddMinutes(2));
-                break;
-            case "missing shared cache":
-                File.Delete(Path.Combine(_cache.FullName, "duplicate_channels"));
-                break;
-        }
-
-        using var restarted = Service(_ => [_m3u, other], configuredTuners: tuners, initializeGuide: false);
-        await restarted.RefreshSnapshotAsync(default);
-
-        var result = restarted.GetLineup(_viewer, default);
-        AssertPartial(result, shared ? (other, "Movies") : (_m3u, "News"));
-        Assert.Equal(2, result!.Channels.Length);
-        var path = Path.Combine(_cache.FullName, "Moonfin", "m3u-groups.sha256");
-        var fingerprints = JsonSerializer.Deserialize<Dictionary<Guid, string>>(await File.ReadAllTextAsync(path))!;
-        Assert.Equal(changed is "initially missing cache" or "unrelated row in matching cache" ? 1 : 2, fingerprints.Count);
-        Assert.All(fingerprints.Values, fingerprint => Assert.Matches("^[0-9A-F]{64}$", fingerprint));
-    }
-
     [Fact]
-    public async Task FailedRefreshCanStillUseThePreviousWholeLineupFingerprint()
+    public async Task RestartWithoutGuideHistoryRecoversGroupsFromTheCache()
     {
-        var tuner = Playlist("first", "news.example");
-        _m3u.ExternalId = $"m3u_{tuner.Url.GetMD5():N}{Guid.NewGuid():N}";
-        using var restarted = Service(_ => [_m3u], configuredTuners: [tuner]);
-        _import.Status = TaskCompletionStatus.Failed;
-        var bytes = await File.ReadAllBytesAsync(Path.Combine(_cache.FullName, "first_channels"));
-        var oldRecord = JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            Channels = new[] { new { _m3u.Id, _m3u.ExternalId } },
-            Files = new[] { new { Name = "first_channels", Fingerprint = SHA256.HashData(bytes) } }
-        });
-        var directory = Path.Combine(_cache.FullName, "Moonfin");
-        Directory.CreateDirectory(directory);
-        await File.WriteAllTextAsync(Path.Combine(directory, "m3u-groups.sha256"),
-            Convert.ToHexString(SHA256.HashData(oldRecord)));
+        using var restarted = Service(_ => [_m3u]);
+        _import = null!;
 
         await restarted.RefreshSnapshotAsync(default);
 
@@ -566,67 +476,72 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("changed cache")]
-    [InlineData("missing cache")]
-    [InlineData("changed lineup")]
-    [InlineData("damaged fingerprint")]
-    public async Task FailedRefreshRecoveryRequiresTheSameCacheAndLineup(string changed)
+    [InlineData("rewritten cache", "Sports")]
+    [InlineData("missing cache", null)]
+    [InlineData("invalid cache", null)]
+    [InlineData("different channel", null)]
+    [InlineData("row from the wrong playlist", null)]
+    public async Task RestartRecoversOnlyReadableGroupsForCurrentChannels(string cacheState, string? secondGroup)
     {
-        using (var original = Service(_ => [_m3u]))
-            await original.RefreshSnapshotAsync(default);
+        var first = Playlist("first", "news.example");
+        var second = Playlist("second", "movies.example");
+        _m3u.ExternalId = $"m3u_{first.Url.GetMD5():N}{Guid.NewGuid():N}";
+        var other = Channel($"m3u_{second.Url.GetMD5():N}{Guid.NewGuid():N}");
+        using var restarted = Service(_ => [_m3u, other], configuredTuners: [first, second]);
+        _import.Status = TaskCompletionStatus.Failed;
 
-        _import = new TaskResult
+        switch (cacheState)
         {
-            StartTimeUtc = _import.EndTimeUtc,
-            EndTimeUtc = _start.AddMinutes(10),
-            Status = TaskCompletionStatus.Failed
-        };
-        var channel = _m3u;
-        switch (changed)
-        {
-            case "changed cache":
-                // Same length and timestamp as the last verified cache.
-                WriteCache("Kids", 1);
+            case "rewritten cache":
+                WriteHostCache("second", other, "Sports", _start.AddMinutes(6));
                 break;
-            case "missing cache":
-                File.Delete(Path.Combine(_cache.FullName, "first_channels"));
+            case "invalid cache":
+                await File.WriteAllTextAsync(Path.Combine(_cache.FullName, "second_channels"), "[{");
                 break;
-            case "changed lineup":
-                channel = Channel(_m3u.ExternalId);
+            case "different channel":
+                var absent = Channel($"m3u_{second.Url.GetMD5():N}{Guid.NewGuid():N}");
+                WriteHostCache("second", absent, "Wrong", _start.AddMinutes(2));
                 break;
-            case "damaged fingerprint":
-                await File.WriteAllTextAsync(Path.Combine(_cache.FullName, "Moonfin", "m3u-groups.sha256"), "ABC");
+            case "row from the wrong playlist":
+                await File.WriteAllTextAsync(Path.Combine(_cache.FullName, "first_channels"),
+                    JsonSerializer.Serialize(new[]
+                    {
+                        new { Id = _m3u.ExternalId, ChannelGroup = "News" },
+                        new { Id = other.ExternalId, ChannelGroup = "Wrong" }
+                    }));
                 break;
         }
-        using var restarted = Service(_ => [channel], initializeGuide: false);
 
         await restarted.RefreshSnapshotAsync(default);
 
-        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
+        var result = restarted.GetLineup(_viewer, default);
+        if (secondGroup is null)
+            AssertPartial(result, (_m3u, "News"));
+        else
+            AssertPartial(result, (_m3u, "News"), (other, secondGroup));
+        Assert.Equal(2, result!.Channels.Length);
     }
 
-    [Fact]
-    public async Task ANewSuccessfulImportWithoutVerifiedGroupsDiscardsTheOlderFingerprint()
+    [Theory]
+    [InlineData(TaskCompletionStatus.Completed)]
+    [InlineData(TaskCompletionStatus.Failed)]
+    public async Task BackgroundRetryLoadsCacheThatWasMissingAtStartup(TaskCompletionStatus status)
     {
-        using (var original = Service(_ => [_m3u]))
-        {
-            await original.RefreshSnapshotAsync(default);
-            _import.StartTimeUtc = _import.EndTimeUtc;
-            _import.EndTimeUtc = _start.AddMinutes(10);
-            await original.RefreshSnapshotAsync(default);
-        }
+        var tuner = Playlist("first", "news.example");
+        _m3u.ExternalId = $"m3u_{tuner.Url.GetMD5():N}{Guid.NewGuid():N}";
+        using var restarted = Service(_ => [_m3u], configuredTuners: [tuner]);
+        _import.Status = status;
+        File.Delete(Path.Combine(_cache.FullName, "first_channels"));
+        await restarted.RefreshSnapshotAsync(default);
+        AssertPartial(restarted.GetLineup(_viewer, default));
 
-        _import = new TaskResult
-        {
-            StartTimeUtc = _import.EndTimeUtc,
-            EndTimeUtc = _start.AddMinutes(15),
-            Status = TaskCompletionStatus.Failed
-        };
-        using var restarted = Service(_ => [_m3u], initializeGuide: false);
-
+        WriteCache("Recovered", 6);
         await restarted.RefreshSnapshotAsync(default);
 
-        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(restarted).Get(default)).StatusCode);
+        if (status == TaskCompletionStatus.Completed)
+            AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Recovered"));
+        else
+            AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "Recovered"));
     }
 
     [Fact]
@@ -740,7 +655,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         if (failedM3u)
         {
             _tunerReady = true;
-            WriteCache("News", 6);
+            File.Delete(Path.Combine(_cache.FullName, "first_channels"));
         }
         else
         {

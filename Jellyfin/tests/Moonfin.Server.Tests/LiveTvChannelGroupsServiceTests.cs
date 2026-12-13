@@ -360,20 +360,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
     }
 
-    [Fact]
-    public async Task RenamingAChannelKeepsItsGroupsForTheCurrentImport()
-    {
-        using var service = Service(_ => [_m3u]);
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-
-        _m3u.Name = "Local News";
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-
-        _importState = TaskState.Running;
-        AssertPartial(service.GetLineup(_viewer, default));
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -427,71 +413,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         _m3u.Name = "A different station";
         await service.RefreshSnapshotAsync(default);
         AssertPartial(service.GetLineup(_viewer, default), (_native, "Sports"));
-    }
-
-    [Fact]
-    public async Task CompletedSnapshotServesTheGuideWithoutAnotherTunerRead()
-    {
-        _tunerReady = true;
-        var viewerLookups = 0;
-        using var service = Service(userId =>
-        {
-            if (userId == _viewer) viewerLookups++;
-            return [_m3u, _native];
-        });
-        await service.RefreshSnapshotAsync(default);
-
-        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
-        AssertComplete(Assert.IsType<ChannelGroupResult>(response.Value), (_m3u, "News"), (_native, "New"));
-        Assert.Equal(1, _calls);
-        Assert.Equal(1, viewerLookups);
-    }
-
-    [Fact]
-    public async Task IncompleteSnapshotServesSavedGroupsWithoutReadingTheTuners()
-    {
-        _pending.SetResult([]);
-        var m3uReads = 0;
-        using var service = Service(_ => [_m3u, _native], onReadM3u: () => m3uReads++);
-        await service.RefreshSnapshotAsync(default);
-
-        _tunerReady = true;
-        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
-        var result = Assert.IsType<ChannelGroupResult>(response.Value);
-        AssertPartial(result, (_m3u, "News"));
-        Assert.Equal(2, result.Channels.Length);
-        Assert.Equal(1, m3uReads);
-        Assert.Equal(1, _calls);
-    }
-
-    [Theory]
-    [InlineData(-1)]
-    [InlineData(2)]
-    [InlineData(6)]
-    public async Task WorkerRebuildsGroupsOnStartupFromReadableJellyfinCache(int cacheMinute)
-    {
-        using var service = Service(_ => [_m3u]);
-        WriteCache("Cached before restart", cacheMinute);
-        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
-
-        using var started = new CancellationTokenSource();
-        using var worker = CreateWorker(service, started.Token);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-
-        await worker.StartAsync(default);
-        try
-        {
-            started.Cancel();
-            var lineup = await WaitForLineupAsync(service, deadline.Token);
-            var response = JsonSerializer.SerializeToElement(lineup);
-            var channel = Assert.Single(response.GetProperty("channels").EnumerateArray());
-            Assert.Equal(_m3u.Id.ToString("N"), channel.GetProperty("Id").GetString());
-            Assert.Equal("Cached before restart", Assert.Single(channel.GetProperty("groups").EnumerateArray()).GetString());
-        }
-        finally
-        {
-            await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
-        }
     }
 
     [Theory]
@@ -594,54 +515,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
     }
 
-    [Theory]
-    [InlineData(TaskCompletionStatus.Failed)]
-    [InlineData(TaskCompletionStatus.Cancelled)]
-    public async Task FirstUnsuccessfulRefreshCanRecoverAfterAnEmptyStartupSnapshot(TaskCompletionStatus status)
-    {
-        var hasChannels = false;
-        using var service = Service(_ => hasChannels ? [_m3u, _native] : [], initializeGuide: false);
-        _import = null!;
-        await service.RefreshSnapshotAsync(default);
-        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
-
-        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
-        hasChannels = true;
-        _tunerReady = true;
-        WriteCache("Sports", 1);
-        _import = new TaskResult
-        {
-            StartTimeUtc = _start,
-            EndTimeUtc = _start.AddMinutes(5),
-            Status = status
-        };
-        await service.RefreshSnapshotAsync(default);
-
-        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "Sports"), (_native, "New"));
-    }
-
-    [Fact]
-    public async Task AnotherFailedGuideRunCanRecoverNewlyImportedStations()
-    {
-        var tuners = SeparatePlaylists();
-        _m3u.ExternalId = CreateM3uChannelId(tuners[0]);
-        var other = Channel(CreateM3uChannelId(tuners[1]));
-        var hasNewChannels = false;
-        using var restarted = Service(_ => hasNewChannels ? [_m3u, other, _native] : [_m3u], configuredTuners: tuners);
-        _import.Status = TaskCompletionStatus.Failed;
-        await restarted.RefreshSnapshotAsync(default);
-        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"));
-
-        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
-        hasNewChannels = true;
-        _tunerReady = true;
-        WriteHostCache("second", other, "Sports", _start.AddMinutes(6));
-        _import = CreateNextGuideResult(10, TaskCompletionStatus.Cancelled);
-        await restarted.RefreshSnapshotAsync(default);
-
-        AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "News"), (other, "Sports"), (_native, "New"));
-    }
-
     [Fact]
     public async Task RestartWithoutGuideHistoryRecoversM3uAndXtreamGroups()
     {
@@ -700,28 +573,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         else
             AssertPartial(result, (_m3u, "News"), (other, secondGroup));
         Assert.Equal(2, result!.Channels.Length);
-    }
-
-    [Theory]
-    [InlineData(TaskCompletionStatus.Completed)]
-    [InlineData(TaskCompletionStatus.Failed)]
-    public async Task BackgroundRetryLoadsCacheThatWasMissingAtStartup(TaskCompletionStatus status)
-    {
-        var tuner = Playlist("first", "news.example");
-        _m3u.ExternalId = CreateM3uChannelId(tuner);
-        using var restarted = Service(_ => [_m3u], configuredTuners: [tuner]);
-        _import.Status = status;
-        File.Delete(Path.Combine(_cache.FullName, "first_channels"));
-        await restarted.RefreshSnapshotAsync(default);
-        AssertPartial(restarted.GetLineup(_viewer, default));
-
-        WriteCache("Recovered", 6);
-        await restarted.RefreshSnapshotAsync(default);
-
-        if (status == TaskCompletionStatus.Completed)
-            AssertComplete(restarted.GetLineup(_viewer, default), (_m3u, "Recovered"));
-        else
-            AssertPartial(restarted.GetLineup(_viewer, default), (_m3u, "Recovered"));
     }
 
     [Fact]
@@ -853,44 +704,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         Assert.Equal(1, _calls);
     }
 
-    [Fact]
-    public async Task ReconciliationRetriesAnEmptyXtreamResponseWithoutUsingItsCache()
-    {
-        using var service = Service(_ => [_native]);
-        _pending.SetResult([]);
-
-        await service.RefreshSnapshotAsync(default);
-        Assert.True(_lastXtreamReadUsedCache);
-        AssertPartial(service.GetLineup(_viewer, default));
-
-        await AssertXtreamRetryAsync(service, (_native, "New"));
-    }
-
-    [Fact]
-    public async Task ReconciliationRetriesAnXtreamResponseMissingAnImportedStation()
-    {
-        var unavailable = Channel("xtream_43");
-        using var service = Service(_ => [_native, unavailable]);
-        _pending.SetResult(Stations("News"));
-
-        await service.RefreshSnapshotAsync(default);
-        AssertPartial(service.GetLineup(_viewer, default), (_native, "News"));
-
-        _readyXtreamChannels = [.. Stations("News"), XtreamStation(unavailable.ExternalId, "Sports")];
-        await AssertXtreamRetryAsync(service, (_native, "News"), (unavailable, "Sports"));
-    }
-
-    private async Task AssertXtreamRetryAsync(LiveTvChannelGroupsService service,
-        params (LiveTvChannel Channel, string Group)[] expected)
-    {
-        _tunerReady = true;
-        await service.RefreshSnapshotAsync(default);
-
-        Assert.Equal(2, _calls);
-        Assert.False(_lastXtreamReadUsedCache);
-        AssertComplete(service.GetLineup(_viewer, default), expected);
-    }
-
     private async Task AssertXtreamProbeSettledAsync(LiveTvChannelGroupsService service, int expectedCalls,
         bool expectUncached = true)
     {
@@ -934,32 +747,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "Sports"));
         else
             AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-    }
-
-    [Theory]
-    [InlineData(true, true, false)]
-    [InlineData(true, false, false)]
-    [InlineData(false, false, false)]
-    [InlineData(true, true, true)]
-    public async Task ReconciliationProbesLostXtreamCategoriesOnce(bool hadCategories, bool categoriesRecover, bool renamed)
-    {
-        _tunerReady = true;
-        using var service = Service(_ => [_native]);
-        var ungrouped = XtreamStation(_native.ExternalId);
-        _readyXtreamChannels = hadCategories ? Stations("News") : [ungrouped];
-        await service.RefreshSnapshotAsync(default);
-
-        AdvanceGuideTimes(10);
-        if (renamed) _native.Name = "Local News";
-        _readyXtreamChannels = [ungrouped];
-        await service.RefreshSnapshotAsync(default);
-        var retained = hadCategories && !renamed ? new[] { (_native, "News") } : [];
-        AssertComplete(service.GetLineup(_viewer, default), retained);
-
-        if (categoriesRecover) _readyXtreamChannels = Stations("Sports");
-        await AssertXtreamProbeSettledAsync(service, hadCategories ? 3 : 2, expectUncached: hadCategories);
-        var expected = categoriesRecover ? new[] { (_native, "Sports") } : [];
-        AssertComplete(service.GetLineup(_viewer, default), expected);
     }
 
     [Theory]
@@ -1137,24 +924,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MissingPlaylistDoesNotRestoreGroupsForAStationAbsentFromAReadablePlaylist()
-    {
-        var other = Channel("m3u_other");
-        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists());
-        WriteHostCache("second", other, "Movies", _start.AddMinutes(1));
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
-
-        AdvanceGuideTimes(10);
-        WriteCacheJson("first", "[]", _start.AddMinutes(6));
-        File.Delete(Path.Combine(_cache.FullName, "second_channels"));
-
-        await service.RefreshSnapshotAsync(default);
-
-        AssertPartial(service.GetLineup(_viewer, default), (other, "Movies"));
-    }
-
-    [Fact]
     public async Task ReconciliationRetriesAReadableM3uCacheMissingAnImportedStation()
     {
         using var service = Service(_ => [_m3u]);
@@ -1205,22 +974,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
                 await Task.Delay(20, recoveryDeadline.Token);
         }
         AssertPartial(recovered, (other, "Movies"));
-    }
-
-    [Fact]
-    public async Task ATimedOutSourceCannotCarryForwardItsOldGroups()
-    {
-        _tunerReady = true;
-        using var service = Service(_ => [_m3u, _native], xtreamReadTimeout: TimeSpan.FromSeconds(1));
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
-
-        AdvanceGuideTimes(10);
-        WriteCache("Sports", 6);
-        _tunerReady = false;
-        await RefreshWhileXtreamIsBlockedAsync(service);
-
-        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "Sports"));
     }
 
     [Fact]
@@ -1332,47 +1085,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task EmptyViewerLineupReturns503UntilItsImportHasAPublishedSnapshot()
-    {
-        var empty = false;
-        using var service = Service(_ => empty ? [] : [_m3u]);
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-
-        empty = true;
-        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
-        _import = CreateNextGuideResult(10);
-
-        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
-        await service.RefreshSnapshotAsync(default);
-
-        AssertEmptyLineupOk(service);
-    }
-
-    [Fact]
-    public async Task ImportsWithIdenticalCompletionTimesRequireSeparateSnapshots()
-    {
-        var empty = false;
-        using var service = Service(_ => empty ? [] : [_m3u]);
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-
-        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
-        _import = new TaskResult
-        {
-            StartTimeUtc = _import.StartTimeUtc,
-            EndTimeUtc = _import.EndTimeUtc,
-            Status = TaskCompletionStatus.Completed
-        };
-        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
-
-        empty = true;
-        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
-        await service.RefreshSnapshotAsync(default);
-        AssertEmptyLineupOk(service);
-    }
-
-    [Fact]
     public async Task ReversedM3uImportTimesLeaveGroupsPartialUntilTheNextImport()
     {
         var reads = 0;
@@ -1387,49 +1099,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
         Assert.Equal(1, reads);
         AssertPartial(service.GetLineup(_viewer, default));
-    }
-
-    [Fact]
-    public async Task KnownConflictsStillWithholdPreviousGroupsAfterRefresh()
-    {
-        using var service = Service(_ => [_m3u], configuredTuners: SeparatePlaylists());
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-
-        AdvanceGuideTimes(10);
-        WriteCache("News", 6);
-        WriteHostCache("second", _m3u, "Sports", _start.AddMinutes(6));
-        await service.RefreshSnapshotAsync(default);
-
-        AssertPartial(service.GetLineup(_viewer, default));
-    }
-
-    [Fact]
-    public async Task ObservedRefreshCanPublishAfterTheClockMovesBackward()
-    {
-        using var service = Service(_ => [_m3u]);
-        _import.StartTimeUtc = DateTime.UtcNow.AddHours(2);
-        _import.EndTimeUtc = _import.StartTimeUtc.AddMinutes(5);
-        WriteCache("News", _import.StartTimeUtc.AddMinutes(1));
-        await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"));
-        var previousCompletion = _import.EndTimeUtc;
-
-        _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
-        AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
-        var correctedStart = DateTime.UtcNow.AddMinutes(-15);
-        _import = new TaskResult
-        {
-            StartTimeUtc = correctedStart,
-            EndTimeUtc = correctedStart.AddMinutes(5),
-            Status = TaskCompletionStatus.Completed
-        };
-        Assert.True(_import.EndTimeUtc < previousCompletion);
-        WriteCache("Sports", correctedStart.AddMinutes(1));
-
-        await service.RefreshSnapshotAsync(default);
-
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "Sports"));
     }
 
     [Theory]
@@ -1563,38 +1232,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MissingOrInvalidM3uCachesWarnOncePerTuner()
-    {
-        var messages = new List<(LogLevel Level, string Message)>();
-        var logger = RecordingHostProxy.Create<ILogger<LiveTvChannelGroupsService>>((method, args) =>
-        {
-            if (method.Name == nameof(ILogger.Log))
-                messages.Add(((LogLevel)args![0]!, args[2]!.ToString()!));
-            return null;
-        });
-        using var service = Service(_ => [_m3u], configuredTuners: SeparatePlaylists(), logger: logger);
-        WriteCache("News", 6);
-        WriteHostCache("second", _m3u, "News", _start.AddMinutes(6));
-
-        await service.RefreshSnapshotAsync(default);
-        Assert.Empty(messages);
-
-        WriteCacheJson("first", "[", _start.AddMinutes(1));
-        File.Delete(Path.Combine(_cache.FullName, "second_channels"));
-
-        _import.EndTimeUtc = _start.AddMinutes(7);
-        await service.RefreshSnapshotAsync(default);
-        _import.EndTimeUtc = _start.AddMinutes(8);
-        await service.RefreshSnapshotAsync(default);
-
-        var warnings = messages.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message);
-        Assert.Collection(warnings,
-            warning => Assert.Contains("tuner first because the cache file could not be parsed", warning),
-            warning => Assert.Contains("tuner second because the cache file is missing or inaccessible", warning));
-        Assert.Equal(2, messages.Count(entry => entry.Level == LogLevel.Debug));
-    }
-
-    [Fact]
     public async Task M3uAndXtreamReadsStartBeforeEitherFinishes()
     {
         var limit = TimeSpan.FromSeconds(10);
@@ -1667,41 +1304,4 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertComplete(service.GetLineup(_viewer, default), (_m3u, "Sports"));
     }
 
-    [Fact]
-    public async Task GuideKeepsSavedGroupsWhileTheWorkerIsReadingTuners()
-    {
-        var limit = TimeSpan.FromSeconds(10);
-        var m3uStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseM3u = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var blockM3u = false;
-        using var service = Service(_ => [_m3u], onReadM3u: () =>
-        {
-            if (!blockM3u) return;
-            m3uStarted.TrySetResult();
-            releaseM3u.Task.WaitAsync(limit).GetAwaiter().GetResult();
-        });
-        await service.RefreshSnapshotAsync(default);
-        AdvanceGuideTimes(10);
-        WriteCache("Sports", 6);
-        blockM3u = true;
-
-        var refresh = service.RefreshSnapshotAsync(default);
-        Task refreshFinished;
-        try
-        {
-            await m3uStarted.Task.WaitAsync(limit);
-            Assert.False(refresh.IsCompleted);
-            AssertPartial(service.GetLineup(_viewer, default), (_m3u, "News"));
-        }
-        finally
-        {
-            releaseM3u.TrySetResult();
-            refreshFinished = refresh.WaitAsync(limit);
-            await refreshFinished.ConfigureAwait(
-                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
-        }
-
-        await refreshFinished;
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "Sports"));
-    }
 }

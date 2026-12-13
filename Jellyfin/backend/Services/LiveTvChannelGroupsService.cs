@@ -195,8 +195,7 @@ public sealed class LiveTvChannelGroupsService(
             xtreamChannels.All(channel => memberships.TryGetValue(channel.Id, out var item) && item.Groups.Length == 0) &&
             (previous is null ||
                 !previous.Channels.Values.Any(channel => IsNativeXtreamChannel(channel.ExternalId)) ||
-                xtreamChannels.Any(channel => previous.Find(channel.Id, channel.ExternalId, channel.Name,
-                    allowRename: true) is { Groups.Length: > 0 }));
+                previous.Channels.Values.Any(channel => IsNativeXtreamChannel(channel.ExternalId) && channel.Groups.Length > 0));
         // Keep these labels separate from observed memberships so the retry can settle on an empty result.
         Dictionary<Guid, string[]>? retainedXtreamGroups = null;
         if (recheckXtreamCategories && previous is not null)

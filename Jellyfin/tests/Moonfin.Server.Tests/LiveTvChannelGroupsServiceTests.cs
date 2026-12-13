@@ -952,6 +952,32 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReconciliationProbesXtreamGroupsWhenTheImportedStationsChange()
+    {
+        var station = _native;
+        _tunerReady = true;
+        _readyXtreamChannels = Stations("News");
+        using var service = Service(_ => [station]);
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_native, "News"));
+
+        station = Channel("xtream_43");
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        _readyXtreamChannels = [new() { Id = station.ExternalId, TunerHostId = "native" }];
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default));
+
+        _readyXtreamChannels = [new() { Id = station.ExternalId, TunerHostId = "native", ChannelGroup = "Sports" }];
+        await service.RefreshSnapshotAsync(default);
+        await service.RefreshSnapshotAsync(default);
+
+        Assert.Equal(3, _calls);
+        Assert.False(_lastXtreamReadUsedCache);
+        AssertComplete(service.GetLineup(_viewer, default), (station, "Sports"));
+    }
+
+    [Fact]
     public async Task FailedXtreamCategoryProbeDoesNotRetainProvisionalGroups()
     {
         _tunerReady = true;

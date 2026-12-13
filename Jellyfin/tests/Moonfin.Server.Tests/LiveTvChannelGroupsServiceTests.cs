@@ -1236,8 +1236,15 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     {
         var limit = TimeSpan.FromSeconds(10);
         var m3uStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var service = Service(_ => [_m3u, _native], onReadM3u: () =>
+        var viewerLookups = 0;
+        var m3uReads = 0;
+        using var service = Service(userId =>
         {
+            if (userId == _viewer) viewerLookups++;
+            return [_m3u, _native];
+        }, onReadM3u: () =>
+        {
+            Interlocked.Increment(ref m3uReads);
             m3uStarted.TrySetResult();
             _started.Task.WaitAsync(limit).GetAwaiter().GetResult();
         });
@@ -1249,7 +1256,11 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             _pending.SetResult(Stations("New"));
 
             await refresh.WaitAsync(limit);
-            AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
+            var tunerReads = (M3u: m3uReads, Xtream: _calls);
+            var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
+            AssertComplete(Assert.IsType<ChannelGroupResult>(response.Value), (_m3u, "News"), (_native, "New"));
+            Assert.Equal(1, viewerLookups);
+            Assert.Equal(tunerReads, (m3uReads, _calls));
         }
         finally
         {

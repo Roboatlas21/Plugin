@@ -1232,7 +1232,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task M3uAndXtreamReadsStartBeforeEitherFinishes()
+    public async Task M3uGroupsPublishWhileTheParallelXtreamReadIsPendingAtStartup()
     {
         var limit = TimeSpan.FromSeconds(10);
         var m3uStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1253,6 +1253,14 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         try
         {
             await Task.WhenAll(m3uStarted.Task, _started.Task).WaitAsync(limit);
+            using var publishDeadline = new CancellationTokenSource(limit);
+            var provisional = await WaitForLineupAsync(service, publishDeadline.Token, partial: true);
+            Assert.False(refresh.IsCompleted);
+            AssertPartial(provisional, (_m3u, "News"));
+            Assert.Equal(2, provisional.Channels.Length);
+            Assert.Equal(1, viewerLookups);
+
+            viewerLookups = 0;
             _pending.SetResult(Stations("New"));
 
             await refresh.WaitAsync(limit);

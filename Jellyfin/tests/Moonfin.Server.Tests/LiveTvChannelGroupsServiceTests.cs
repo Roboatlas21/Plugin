@@ -528,8 +528,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         try
         {
             Assert.Same(_started.Task, await Task.WhenAny(_started.Task, recovery).WaitAsync(limit));
-            _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
             _importState = TaskState.Running;
+            _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
         }
         finally
         {
@@ -1339,6 +1339,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         {
             if (!finishNextImport) return;
             finishNextImport = false;
+            _importState = TaskState.Running;
             _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
             hasChannels = true;
             _import = new TaskResult
@@ -1347,6 +1348,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
                 EndTimeUtc = _start.AddMinutes(10),
                 Status = TaskCompletionStatus.Completed
             };
+            _importState = TaskState.Idle;
         });
         await service.RefreshSnapshotAsync(default);
 

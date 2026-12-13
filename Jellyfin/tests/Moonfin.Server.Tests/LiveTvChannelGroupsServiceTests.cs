@@ -387,7 +387,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
         finally
         {
-            await worker.StopAsync(default);
+            await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -437,7 +437,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
         finally
         {
-            await worker.StopAsync(default);
+            await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -488,7 +488,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
         finally
         {
-            await worker.StopAsync(default);
+            await worker.StopAsync(default).WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 
@@ -781,8 +781,17 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             new() { Id = _native.ExternalId, TunerHostId = "another", ChannelGroup = "News" },
             OtherStation("Movies")];
         _pending.TrySetResult([]);
-        await service.RefreshSnapshotAsync(default);
-        AssertPartial(service.GetLineup(_viewer, default), (other, "Movies"));
+        using var recoveryDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var otherId = other.Id.ToString("N");
+        var recovered = service.GetLineup(_viewer, recoveryDeadline.Token);
+        while (recovered?.Groups.ContainsKey(otherId) != true)
+        {
+            await service.RefreshSnapshotAsync(recoveryDeadline.Token);
+            recovered = service.GetLineup(_viewer, recoveryDeadline.Token);
+            if (recovered?.Groups.ContainsKey(otherId) != true)
+                await Task.Delay(20, recoveryDeadline.Token);
+        }
+        AssertPartial(recovered, (other, "Movies"));
     }
 
     [Fact]

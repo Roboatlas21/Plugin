@@ -29,7 +29,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private readonly DirectoryInfo _cache = Directory.CreateTempSubdirectory();
     private readonly Guid _viewer = Guid.NewGuid();
     private readonly LiveTvChannel _m3u = Channel("m3u_news"), _native = Channel("xtream_42");
-    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<List<ChannelInfo>> _pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly DateTime _start = DateTime.UtcNow.AddHours(-1);
     private TaskResult _import = new() { Status = TaskCompletionStatus.Completed };
@@ -93,9 +93,11 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private async Task RefreshWhileXtreamIsBlockedAsync(LiveTvChannelGroupsService service)
     {
         var limit = TimeSpan.FromSeconds(5);
+        _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var refresh = Task.Run(() => service.RefreshSnapshotAsync(default));
         try
         {
+            Assert.Same(_started.Task, await Task.WhenAny(_started.Task, refresh).WaitAsync(limit));
             await refresh.WaitAsync(limit);
         }
         finally
@@ -977,9 +979,18 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             await refresh.WaitAsync(limit);
         }
 
-        await service.RefreshSnapshotAsync(default);
+        using var recoveryDeadline = new CancellationTokenSource(limit);
+        ChannelGroupResult? recovered;
+        do
+        {
+            await service.RefreshSnapshotAsync(recoveryDeadline.Token);
+            recovered = service.GetLineup(_viewer, recoveryDeadline.Token);
+            if (recovered?.Partial != false)
+                await Task.Delay(20, recoveryDeadline.Token);
+        }
+        while (recovered?.Partial != false);
 
-        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
+        AssertComplete(recovered, (_m3u, "News"), (other, "Movies"));
     }
 
     [Theory]

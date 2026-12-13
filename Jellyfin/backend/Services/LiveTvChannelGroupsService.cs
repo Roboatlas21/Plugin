@@ -112,12 +112,21 @@ public sealed class LiveTvChannelGroupsService(
                 Guid? playlist = null;
                 var groups = snapshot?.GetVerifiedGroups(channel.ExternalId, out playlist);
                 if (groups is not null)
+                {
                     memberships[channel.Id] = new(channel.ExternalId, name, groups, playlist);
-                else if (previous?.Find(channel.Id, channel.ExternalId, name,
-                    allowRename: sameImport is not null) is { } saved &&
-                    (!read || (snapshot != null && conflicts.CanReusePreviousGroups(channel.ExternalId) &&
-                    snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups, saved.Playlist))))
-                    memberships[channel.Id] = saved.Name == name ? saved : saved with { Name = name };
+                    continue;
+                }
+                if (previous?.Find(channel.Id, channel.ExternalId, name,
+                    allowRename: sameImport is not null) is not { } saved) continue;
+
+                // A timed-out retry provides no new evidence against groups verified for this import.
+                var verified = sameImport is not null && saved.Verified;
+                var reusable = snapshot is null ? verified :
+                    conflicts.CanReusePreviousGroups(channel.ExternalId) &&
+                    snapshot.CanReusePreviousGroups(channel.ExternalId, saved.Groups, saved.Playlist);
+                if (!read || reusable)
+                    memberships[channel.Id] = saved.Name == name && saved.Verified == verified
+                        ? saved : saved with { Name = name, Verified = verified };
             }
         }
 
@@ -391,7 +400,8 @@ public sealed class LiveTvChannelGroupsService(
 
     public void Dispose() => _guideImport.Dispose();
 
-    private sealed record ChannelGroups(string ExternalId, string Name, string[] Groups, Guid? Playlist);
+    private sealed record ChannelGroups(string ExternalId, string Name, string[] Groups, Guid? Playlist,
+        bool Verified = true);
 
     private sealed record Snapshot(GuideImportState Import, IReadOnlyDictionary<Guid, ChannelGroups> Channels,
         bool RetryM3u, bool RetryXtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles)

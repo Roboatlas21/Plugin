@@ -756,6 +756,36 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SameImportTimeoutRetainsOnlyGroupsAlreadyVerifiedForIt()
+    {
+        var other = Channel("xtream_43");
+        ChannelInfo OtherStation(string group) =>
+            new() { Id = other.ExternalId, TunerHostId = "native", ChannelGroup = group };
+        _tunerReady = true;
+        _readyXtreamChannels = [.. Stations("News"), OtherStation("Sports")];
+        using var service = Service(_ => [_native, other], xtreamReadTimeout: TimeSpan.FromSeconds(1));
+        await service.RefreshSnapshotAsync(default);
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        _readyXtreamChannels = Stations("Local");
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_native, "Local"), (other, "Sports"));
+
+        _tunerReady = false;
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_native, "Local"));
+
+        _tunerReady = true;
+        _readyXtreamChannels = [.. Stations("Local"),
+            new() { Id = _native.ExternalId, TunerHostId = "another", ChannelGroup = "News" },
+            OtherStation("Movies")];
+        _pending.TrySetResult([]);
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (other, "Movies"));
+    }
+
+    [Fact]
     public async Task ATimedOutSourceCannotCarryForwardItsOldGroups()
     {
         _tunerReady = true;
@@ -849,6 +879,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             Status = status
         };
         hasChannels = false;
+        await service.RefreshSnapshotAsync(default);
 
         var response = Assert.IsType<StatusCodeResult>(Controller(service).Get(default));
         Assert.Equal(503, response.StatusCode);

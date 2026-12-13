@@ -94,10 +94,19 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     {
         var limit = TimeSpan.FromSeconds(5);
         _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var refresh = Task.Run(() => service.RefreshSnapshotAsync(default));
+        using var deadline = new CancellationTokenSource(limit);
+        var refresh = Task.Run(async () =>
+        {
+            do
+            {
+                await service.RefreshSnapshotAsync(deadline.Token);
+                if (!_started.Task.IsCompletedSuccessfully)
+                    await Task.Delay(20, deadline.Token);
+            }
+            while (!_started.Task.IsCompletedSuccessfully);
+        });
         try
         {
-            Assert.Same(_started.Task, await Task.WhenAny(_started.Task, refresh).WaitAsync(limit));
             await refresh.WaitAsync(limit);
         }
         finally

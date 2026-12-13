@@ -958,14 +958,15 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReconciliationProbesXtreamGroupsWhenTheImportedStationsChange(bool hadGroups)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ReconciliationProbesXtreamGroupsWhenTheImportedStationsChange(bool hadGroups, bool keepOldStation)
     {
         var station = _native;
         _tunerReady = true;
         _readyXtreamChannels = hadGroups ? Stations("News") : [new() { Id = station.ExternalId, TunerHostId = "native" }];
-        using var service = Service(_ => [station]);
+        using var service = Service(_ => keepOldStation && station != _native ? [_native, station] : [station]);
         await service.RefreshSnapshotAsync(default);
         await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default), hadGroups ? [(_native, "News")] : []);
@@ -974,10 +975,12 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         _import.StartTimeUtc = _import.EndTimeUtc;
         _import.EndTimeUtc = _start.AddMinutes(10);
         _readyXtreamChannels = [new() { Id = station.ExternalId, TunerHostId = "native" }];
+        if (keepOldStation)
+            _readyXtreamChannels.Add(new() { Id = _native.ExternalId, TunerHostId = "native" });
         await service.RefreshSnapshotAsync(default);
         AssertComplete(service.GetLineup(_viewer, default));
 
-        _readyXtreamChannels = [new() { Id = station.ExternalId, TunerHostId = "native", ChannelGroup = "Sports" }];
+        _readyXtreamChannels[0].ChannelGroup = "Sports";
         await service.RefreshSnapshotAsync(default);
         await service.RefreshSnapshotAsync(default);
 

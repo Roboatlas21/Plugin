@@ -190,12 +190,12 @@ public sealed class LiveTvChannelGroupsService(
         CollectGroups(memberships, xtreamConflicts, xtream, channelsByXtream[true], readXtream);
 
         // A category lookup failure looks like an ungrouped station. Probe once when the Xtream
-        // lineup is new or its known groups disappear, then allow an ungrouped lineup to settle.
+        // lineup gains stations or its known groups disappear, then allow an ungrouped lineup to settle.
         var recheckXtreamCategories = xtream is { MissingTuner: false } &&
             xtreamChannels.All(channel => memberships.TryGetValue(channel.Id, out var item) && item.Groups.Length == 0) &&
             (previous is null ||
-                !xtreamChannels.Any(channel =>
-                    previous.Find(channel.Id, channel.ExternalId, channel.Name, allowRename: true) is not null) ||
+                xtreamChannels.Any(channel =>
+                    previous.Find(channel.Id, channel.ExternalId, channel.Name, allowRename: true) is null) ||
                 previous.Channels.Values.Any(channel => IsNativeXtreamChannel(channel.ExternalId) && channel.Groups.Length > 0));
         // Keep these labels separate from observed memberships so the retry can settle on an empty result.
         Dictionary<Guid, string[]>? retainedXtreamGroups = null;

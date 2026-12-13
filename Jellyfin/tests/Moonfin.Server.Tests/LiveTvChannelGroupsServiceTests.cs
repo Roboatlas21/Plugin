@@ -957,15 +957,18 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertComplete(service.GetLineup(_viewer, default), expected);
     }
 
-    [Fact]
-    public async Task ReconciliationProbesXtreamGroupsWhenTheImportedStationsChange()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReconciliationProbesXtreamGroupsWhenTheImportedStationsChange(bool hadGroups)
     {
         var station = _native;
         _tunerReady = true;
-        _readyXtreamChannels = Stations("News");
+        _readyXtreamChannels = hadGroups ? Stations("News") : [new() { Id = station.ExternalId, TunerHostId = "native" }];
         using var service = Service(_ => [station]);
         await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default), (_native, "News"));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), hadGroups ? [(_native, "News")] : []);
 
         station = Channel("xtream_43");
         _import.StartTimeUtc = _import.EndTimeUtc;
@@ -978,7 +981,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         await service.RefreshSnapshotAsync(default);
         await service.RefreshSnapshotAsync(default);
 
-        Assert.Equal(3, _calls);
+        Assert.Equal(hadGroups ? 3 : 4, _calls);
         Assert.False(_lastXtreamReadUsedCache);
         AssertComplete(service.GetLineup(_viewer, default), (station, "Sports"));
     }

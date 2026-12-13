@@ -511,8 +511,8 @@ public sealed class LiveTvChannelGroupsService(
         // Jellyfin can hold its history lock during a disk write. The viewer uses the worker's
         // last observation and the task's live state without taking either history lock.
         public bool IsSettled(GuideImportState published) =>
-            _observed == published && Volatile.Read(ref _generation) == published.Generation &&
-            FindGuideTask()?.State == TaskState.Idle;
+            FindGuideTask()?.State == TaskState.Idle && _observed == published &&
+            Volatile.Read(ref _generation) == published.Generation;
 
         public GuideImportState State()
         {

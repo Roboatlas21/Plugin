@@ -130,7 +130,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
         ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? xtreamReadTimeout = null, Action? onReadImport = null,
-        bool initializeGuide = true, TimeSpan? m3uReadTimeout = null)
+        bool initializeGuide = true, TimeSpan? m3uReadTimeout = null, Action? onReadTaskState = null)
     {
         if (initializeGuide)
         {
@@ -149,9 +149,15 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             return Volatile.Read(ref _import);
         }
 
+        TaskState ReadTaskState()
+        {
+            onReadTaskState?.Invoke();
+            return _importState;
+        }
+
         var task = RecordingHostProxy.Create<IScheduledTask>((_, _) => "RefreshGuide");
         var worker = RecordingHostProxy.Create<IScheduledTaskWorker>((m, _) => m.Name switch {
-            "get_ScheduledTask" => task, "get_State" => _importState,
+            "get_ScheduledTask" => task, "get_State" => ReadTaskState(),
             "get_LastExecutionResult" => ReadImport(),
             _ => throw new NotSupportedException(m.Name)
         });
@@ -1318,6 +1324,33 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task EmptyLineupReturns503WhenAnImportFinishesDuringTheFinalTaskStateRead()
+    {
+        var finishNextImport = false;
+        var hasChannels = false;
+        using var service = Service(userId =>
+        {
+            finishNextImport = userId == _viewer && !hasChannels;
+            return hasChannels ? [_m3u] : [];
+        }, onReadTaskState: () =>
+        {
+            if (!finishNextImport) return;
+            finishNextImport = false;
+            _taskExecuting?.Invoke(_refreshTask, new GenericEventArgs<IScheduledTaskWorker>(_refreshTask!));
+            hasChannels = true;
+            _import = new TaskResult
+            {
+                StartTimeUtc = _import.EndTimeUtc,
+                EndTimeUtc = _start.AddMinutes(10),
+                Status = TaskCompletionStatus.Completed
+            };
+        });
+        await service.RefreshSnapshotAsync(default);
+
+        Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
+    }
+
+    [Fact]
     public async Task StableEmptyLineupReturnsOk()
     {
         using var service = Service(_ => []);
@@ -1638,7 +1671,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         {
             _started.TrySetResult();
             _pending.TrySetResult([]);
-            await refresh.WaitAsync(limit);
+            await refresh.WaitAsync(limit).ConfigureAwait(
+                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         }
     }
 

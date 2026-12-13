@@ -90,6 +90,22 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         }
     }
 
+    private async Task RefreshWhileXtreamIsBlockedAsync(LiveTvChannelGroupsService service)
+    {
+        var limit = TimeSpan.FromSeconds(5);
+        var refresh = Task.Run(() => service.RefreshSnapshotAsync(default));
+        try
+        {
+            await refresh.WaitAsync(limit);
+        }
+        finally
+        {
+            _pending.TrySetResult([]);
+            await refresh.WaitAsync(limit).ConfigureAwait(
+                ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        }
+    }
+
     private void WriteCache(string group, int minute) => WriteCache(group, _start.AddMinutes(minute));
     private void WriteCache(string group, DateTime writtenAt) => WriteHostCache("first", _m3u, group, writtenAt);
     private void WriteHostCache(string hostId, LiveTvChannel channel, string group, DateTime writtenAt)
@@ -235,6 +251,33 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, response.StatusCode);
         Assert.Equal(1, lineupLookups);
+    }
+
+    [Fact]
+    public async Task CancelledViewerLookupSkipsLineupConversion()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var lineupLookups = 0;
+        var conversions = 0;
+        using var service = Service(userId =>
+        {
+            if (userId == _viewer)
+            {
+                lineupLookups++;
+                cancellation.Cancel();
+            }
+            return [_m3u];
+        }, includeInDtos: _ =>
+        {
+            conversions++;
+            return true;
+        });
+        await service.RefreshSnapshotAsync(default);
+
+        var error = Assert.Throws<OperationCanceledException>(() => service.GetLineup(_viewer, cancellation.Token));
+        Assert.Equal(cancellation.Token, error.CancellationToken);
+        Assert.Equal(1, lineupLookups);
+        Assert.Equal(0, conversions);
     }
 
     [Theory]
@@ -773,14 +816,13 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         AssertComplete(service.GetLineup(_viewer, default), (_native, "Local"), (other, "Sports"));
 
         _tunerReady = false;
-        await service.RefreshSnapshotAsync(default);
+        await RefreshWhileXtreamIsBlockedAsync(service);
         AssertPartial(service.GetLineup(_viewer, default), (_native, "Local"));
 
         _tunerReady = true;
         _readyXtreamChannels = [.. Stations("Local"),
             new() { Id = _native.ExternalId, TunerHostId = "another", ChannelGroup = "News" },
             OtherStation("Movies")];
-        _pending.TrySetResult([]);
         using var recoveryDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var otherId = other.Id.ToString("N");
         var recovered = service.GetLineup(_viewer, recoveryDeadline.Token);
@@ -806,7 +848,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         _import.EndTimeUtc = _start.AddMinutes(10);
         WriteCache("Sports", 6);
         _tunerReady = false;
-        await service.RefreshSnapshotAsync(default);
+        await RefreshWhileXtreamIsBlockedAsync(service);
 
         AssertPartial(service.GetLineup(_viewer, default), (_m3u, "Sports"));
     }

@@ -43,6 +43,7 @@ public sealed class LiveTvChannelGroupsService(
         var query = new LiveTvChannelQuery { UserId = userId, AddCurrentProgram = false };
         var options = new DtoOptions(false) { EnableImages = true, EnableUserData = true, AddCurrentProgram = false };
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
+        token.ThrowIfCancellationRequested();
         var lineup = GetVisibleChannelDtos(visible, options, userId);
 
         // The worker decides which memberships are safe to publish. Use the latest published

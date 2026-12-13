@@ -200,7 +200,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
 
         Assert.False(result.Partial);
         Assert.True(result.Supported);
-        Assert.False(response.TryGetProperty("programmeCategories", out _));
+        Assert.DoesNotContain(response.EnumerateObject(), property =>
+            property.Name.Equals("programmeCategories", StringComparison.OrdinalIgnoreCase));
         var row = Assert.Single(response.GetProperty("channels").EnumerateArray());
         Assert.Equal(_m3u.Id.ToString("N"), row.GetProperty("Id").GetString());
         Assert.Equal("News", Assert.Single(result.Groups[_m3u.Id.ToString("N")]));

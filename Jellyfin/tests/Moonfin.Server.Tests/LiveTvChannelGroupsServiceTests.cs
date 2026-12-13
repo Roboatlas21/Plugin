@@ -566,6 +566,25 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task M3uConfigurationReadFailureDoesNotHideAvailableXtreamGroups()
+    {
+        _tunerReady = true;
+        var failConfigurationRead = true;
+        using var service = Service(_ => [_m3u, _native], onReadM3u: () =>
+        {
+            if (failConfigurationRead) throw new IOException("Live TV configuration is temporarily unreadable");
+        });
+
+        await service.RefreshSnapshotAsync(default);
+        AssertPartial(service.GetLineup(_viewer, default), (_native, "New"));
+
+        failConfigurationRead = false;
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (_native, "New"));
+        Assert.Equal(1, _calls);
+    }
+
+    [Fact]
     public async Task ReconciliationRetriesAnEmptyXtreamResponseWithoutUsingItsCache()
     {
         using var service = Service(_ => [_native]);

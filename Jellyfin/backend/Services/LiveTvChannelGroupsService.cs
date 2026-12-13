@@ -231,7 +231,18 @@ public sealed class LiveTvChannelGroupsService(
             result.MissingTuner = true;
             return;
         }
-        var configured = ((LiveTvOptions)config.GetConfiguration("livetv")).TunerHosts;
+        LiveTvOptions options;
+        try
+        {
+            options = (LiveTvOptions)config.GetConfiguration("livetv");
+        }
+        catch (IOException ex)
+        {
+            logger.LogWarning(ex, "Could not read the Jellyfin Live TV configuration for M3U channel groups");
+            result.MissingTuner = true;
+            return;
+        }
+        var configured = options.TunerHosts;
         var importedPlaylists = GetImportedM3uPlaylists(result.VisibleIds);
         // Read the imported M3U lineup instead of downloading the playlist again.
         // Jellyfin's tuner may refetch it even with caching enabled.

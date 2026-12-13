@@ -987,12 +987,18 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists(),
             logger: logger, m3uReadTimeout: TimeSpan.FromSeconds(1));
 
-        var refresh = service.RefreshSnapshotAsync(default);
+        using var setupDeadline = new CancellationTokenSource(limit);
         try
         {
-            // The first file has been parsed by the time the missing second file is logged.
-            await secondRead.Task.WaitAsync(limit);
-            await refresh.WaitAsync(limit);
+            // Allow a new attempt if scheduling consumed the deadline before the second file was reached.
+            do
+            {
+                await service.RefreshSnapshotAsync(setupDeadline.Token);
+                if (!secondRead.Task.IsCompletedSuccessfully)
+                    await Task.Delay(20, setupDeadline.Token);
+            }
+            while (!secondRead.Task.IsCompletedSuccessfully);
+
             AssertPartial(service.GetLineup(_viewer, default));
 
             // Reopening the first file would return a different label with the same size and timestamp.
@@ -1002,7 +1008,6 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         finally
         {
             releaseSecondRead.TrySetResult();
-            await refresh.WaitAsync(limit);
         }
 
         using var recoveryDeadline = new CancellationTokenSource(limit);

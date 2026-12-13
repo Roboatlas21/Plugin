@@ -793,7 +793,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         if (renamed) _native.Name = "Local News";
         _readyXtreamChannels = [ungrouped];
         await service.RefreshSnapshotAsync(default);
-        AssertComplete(service.GetLineup(_viewer, default));
+        var retained = hadCategories && !renamed ? new[] { (_native, "News") } : [];
+        AssertComplete(service.GetLineup(_viewer, default), retained);
 
         if (categoriesRecover) _readyXtreamChannels = Stations("Sports");
         await service.RefreshSnapshotAsync(default);
@@ -803,6 +804,31 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         if (hadCategories) Assert.False(_lastXtreamReadUsedCache);
         var expected = categoriesRecover ? new[] { (_native, "Sports") } : [];
         AssertComplete(service.GetLineup(_viewer, default), expected);
+    }
+
+    [Fact]
+    public async Task FailedXtreamCategoryProbeDoesNotRetainProvisionalGroups()
+    {
+        _tunerReady = true;
+        _readyXtreamChannels = Stations("News");
+        using var service = Service(_ => [_native]);
+        await service.RefreshSnapshotAsync(default);
+
+        _import.StartTimeUtc = _import.EndTimeUtc;
+        _import.EndTimeUtc = _start.AddMinutes(10);
+        _readyXtreamChannels = [new() { Id = _native.ExternalId, TunerHostId = "native" }];
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_native, "News"));
+
+        _tunerReady = false;
+        _pending.SetException(new IOException("The Xtream tuner is temporarily unavailable"));
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default));
+
+        _tunerReady = true;
+        _readyXtreamChannels = Stations("Sports");
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_native, "Sports"));
     }
 
     [Theory]

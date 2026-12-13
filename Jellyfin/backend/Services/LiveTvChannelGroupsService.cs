@@ -61,8 +61,8 @@ public sealed class LiveTvChannelGroupsService(
             var membership = snapshot.Find(channel.Id, channel.ExternalId, channel.Name, allowRename: !partial);
             if (membership is null)
                 result.Partial = true;
-            else if (membership.Groups.Length != 0)
-                result.Groups[channel.Id.ToString("N")] = membership.Groups;
+            else if ((snapshot.RetainedXtreamGroups?.GetValueOrDefault(channel.Id) ?? membership.Groups) is { Length: > 0 } groups)
+                result.Groups[channel.Id.ToString("N")] = groups;
         }
 
         result.SetChannels(lineup);
@@ -149,11 +149,22 @@ public sealed class LiveTvChannelGroupsService(
                 !previous.Channels.Values.Any(channel => IsNativeXtreamChannel(channel.ExternalId)) ||
                 xtreamChannels.Any(channel => previous.Find(channel.Id, channel.ExternalId, channel.Name,
                     allowRename: true) is { Groups.Length: > 0 }));
+        // Keep these labels separate from observed memberships so the retry can settle on an empty result.
+        Dictionary<Guid, string[]>? retainedXtreamGroups = null;
+        if (recheckXtreamCategories && previous is not null)
+        {
+            foreach (var channel in xtreamChannels)
+            {
+                if (previous.Find(channel.Id, channel.ExternalId, channel.Name) is { Groups.Length: > 0 } saved)
+                    (retainedXtreamGroups ??= [])[channel.Id] = saved.Groups;
+            }
+        }
         var snapshot = new Snapshot(initial, memberships,
             RetryM3u: m3uChannels.Any() && (m3u is null || m3u.MissingTuner),
             RetryXtream: recheckXtreamCategories || (xtreamChannels.Any() && (xtream is null || xtream.MissingTuner)),
             M3uFiles: m3u is { MissingTuner: true } ? m3uFiles : null,
-            UseCachedM3u: useCachedM3u);
+            UseCachedM3u: useCachedM3u,
+            RetainedXtreamGroups: retainedXtreamGroups);
         token.ThrowIfCancellationRequested();
         _guideImport.PublishIfCurrent(initial, () =>
         {
@@ -417,7 +428,8 @@ public sealed class LiveTvChannelGroupsService(
         bool Verified = true);
 
     private sealed record Snapshot(GuideImportState Import, IReadOnlyDictionary<Guid, ChannelGroups> Channels,
-        bool RetryM3u, bool RetryXtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles, bool UseCachedM3u)
+        bool RetryM3u, bool RetryXtream, IReadOnlyDictionary<string, M3uFile>? M3uFiles, bool UseCachedM3u,
+        IReadOnlyDictionary<Guid, string[]>? RetainedXtreamGroups)
     {
         internal ChannelGroups? Find(Guid id, string externalId, string name, bool allowRename = false) =>
             Channels.TryGetValue(id, out var channel) && channel.ExternalId == externalId && (allowRename || channel.Name == name)

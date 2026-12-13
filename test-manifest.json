@@ -9,6 +9,15 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.11",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.11/Moonfin.Server-3.1.1.11.zip",
+        "checksum": "A2D0D43515F1C5A9149F99496D868730",
+        "changelog": "Show Jellyfin Live TV channel groups with the guide lineup, restore groups after a restart, and add a Category Display setting to admin User Defaults.",
+        "timestamp": "2026-12-13T15:28:20Z",
+        "dependencies": []
+      },
+      {
         "version": "3.1.1.10",
         "targetAbi": "10.10.0.0",
         "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.10/Moonfin.Server-3.1.1.10.zip",

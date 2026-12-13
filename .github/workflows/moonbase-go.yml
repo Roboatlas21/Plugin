@@ -6,7 +6,7 @@ name: Moonbase Go
 
 on:
   push:
-    branches: [master]
+    branches: [ci/jellyfin-test-3.1.1.11-59f5c2c]
     paths: ['Go/**', 'shared/SmartSearch/**', 'shared/Seasonal/seasonal-holidays.json', 'shared/Avatars/**', '.github/workflows/moonbase-go.yml']
   pull_request:
     branches: [master]

@@ -83,6 +83,14 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
             Assert.Equal(group, Assert.Single(result.Groups[channel.Id.ToString("N")]));
     }
 
+    private void AssertEmptyLineupOk(LiveTvChannelGroupsService service)
+    {
+        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
+        var result = Assert.IsType<ChannelGroupResult>(response.Value);
+        Assert.Empty(result.Channels);
+        Assert.False(result.Partial);
+    }
+
     private async Task<ChannelGroupResult> WaitForLineupAsync(LiveTvChannelGroupsService service, CancellationToken token,
         bool partial = false)
     {
@@ -1320,10 +1328,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         using var service = Service(_ => []);
         await service.RefreshSnapshotAsync(default);
 
-        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
-        var result = Assert.IsType<ChannelGroupResult>(response.Value);
-        Assert.Empty(result.Channels);
-        Assert.False(result.Partial);
+        AssertEmptyLineupOk(service);
     }
 
     [Fact]
@@ -1341,10 +1346,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
         await service.RefreshSnapshotAsync(default);
 
-        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
-        var result = Assert.IsType<ChannelGroupResult>(response.Value);
-        Assert.Empty(result.Channels);
-        Assert.False(result.Partial);
+        AssertEmptyLineupOk(service);
     }
 
     [Fact]
@@ -1367,10 +1369,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         empty = true;
         Assert.Equal(503, Assert.IsType<StatusCodeResult>(Controller(service).Get(default)).StatusCode);
         await service.RefreshSnapshotAsync(default);
-        var response = Assert.IsType<OkObjectResult>(Controller(service).Get(default));
-        var result = Assert.IsType<ChannelGroupResult>(response.Value);
-        Assert.Empty(result.Channels);
-        Assert.False(result.Partial);
+        AssertEmptyLineupOk(service);
     }
 
     [Fact]

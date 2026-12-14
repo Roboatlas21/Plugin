@@ -47,6 +47,7 @@ public sealed class LiveTvChannelGroupsService(
         var visible = liveTv.GetInternalChannels(query, options, token).Items;
         token.ThrowIfCancellationRequested();
         var lineup = GetVisibleChannelDtos(visible, options, userId);
+        token.ThrowIfCancellationRequested();
 
         // The worker decides which memberships are safe to publish. Use the latest published
         // snapshot for the whole join, even if a new one arrived during the lineup lookup.

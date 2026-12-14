@@ -1,8 +1,12 @@
 name: Build
 
 on:
-  push:
-    branches: [master]
+  workflow_dispatch:
+    inputs:
+      build_branch:
+        description: 'Source commit to build'
+        required: true
+        type: string
   pull_request:
     branches: [master]
 
@@ -17,6 +21,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.build_branch }}
+          persist-credentials: false
 
       - name: Read Jellyfin version and ABI
         id: jf_meta
@@ -212,3 +219,46 @@ jobs:
           echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
           echo "| **Jellyfin** | \`${{ steps.jf_meta.outputs.version }}\` | \`${{ steps.jf_package.outputs.zip_name }}\` (MD5 \`${{ steps.jf_package.outputs.checksum }}\`) |" >> $GITHUB_STEP_SUMMARY
           echo "| **Emby** | \`${{ steps.emby_build.outputs.version }}\` | \`${{ steps.emby_build.outputs.zip_name }}\` |" >> $GITHUB_STEP_SUMMARY
+
+  go_checks:
+    uses: ./.github/workflows/moonbase-go.yml
+
+  jellyfin_test_package:
+    name: Package Jellyfin test release
+    needs: [build, go_checks]
+    runs-on: ubuntu-26.04
+    env:
+      SOURCE_SHA: 'b65ef07138cb54f073656c293eb24fe41aec0118'
+      VERSION: '3.1.1.14'
+      TARGET_ABI: '10.10.0.0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 'b65ef07138cb54f073656c293eb24fe41aec0118'
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Build and verify versioned package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          SKIP_MANIFEST_UPDATE=1 bash Jellyfin/build.sh "$VERSION" "${TARGET_ABI%.0}"
+          ZIP="Jellyfin/Moonfin.Server-$VERSION.zip"
+          unzip -t "$ZIP"
+          unzip -p "$ZIP" meta.json | jq -e \
+            --arg version "$VERSION" --arg abi "$TARGET_ABI" \
+            '.version == $version and .targetAbi == $abi and .guid == "8c5d0e91-4f2a-4b6d-9e3f-1a7c8d9e0f2b" and .autoUpdate'
+          jq -n --arg source "$SOURCE_SHA" --arg version "$VERSION" \
+            --arg checksum "$(md5sum "$ZIP" | cut -d' ' -f1)" \
+            --arg sha256 "$(sha256sum "$ZIP" | cut -d' ' -f1)" \
+            --arg run "$GITHUB_RUN_ID" \
+            '{sourceSha:$source,version:$version,md5:$checksum,sha256:$sha256,runId:$run}' \
+            > Jellyfin/jellyfin-test-build.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Jellyfin-test-3.1.1.14
+          path: |
+            Jellyfin/Moonfin.Server-3.1.1.14.zip
+            Jellyfin/jellyfin-test-build.json
+          if-no-files-found: error

@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.15",
+        "changelog": "Keep the selected Xtream group while the tuner loads or retries after a startup timeout. Show available M3U groups during that wait.",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.15/Moonfin.Server-3.1.1.15.zip",
+        "checksum": "E2945B693D75D9DD05184E3A1C1AB9AA",
+        "timestamp": "2026-12-14T23:19:07Z"
+      },
+      {
         "version": "3.1.1.14",
         "changelog": "Show M3U groups after startup while Xtream loads. Keep pending Xtream recovery across guide refreshes and skip abandoned guide requests.",
         "targetAbi": "10.10.0.0",

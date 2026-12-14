@@ -173,7 +173,8 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
     private LiveTvChannelGroupsService Service(Func<Guid, BaseItem[]> channels,
         Func<BaseItem, bool>? includeInDtos = null, TunerHostInfo[]? configuredTuners = null, Action? onReadM3u = null,
         ILogger<LiveTvChannelGroupsService>? logger = null, TimeSpan? xtreamReadTimeout = null, Action? onReadImport = null,
-        bool initializeGuide = true, TimeSpan? m3uReadTimeout = null, Action? onReadTaskState = null)
+        bool initializeGuide = true, TimeSpan? m3uReadTimeout = null, Action? onReadTaskState = null,
+        int maxM3uCacheBytes = LiveTvChannelGroupsService.DefaultMaxM3uCacheBytes)
     {
         if (initializeGuide)
         {
@@ -241,6 +242,7 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
                     .Select(item => new BaseItemDto { Id = item.Id, Name = item.ExternalId }).ToArray();
             }))
         {
+            MaxM3uCacheBytes = maxM3uCacheBytes,
             M3uReadTimeout = m3uReadTimeout ?? TimeSpan.FromSeconds(30),
             XtreamReadTimeout = xtreamReadTimeout ?? TimeSpan.FromSeconds(30)
         };
@@ -295,6 +297,28 @@ public class LiveTvChannelGroupsServiceTests : IAsyncLifetime
         Assert.False(json.GetProperty("partial").GetBoolean());
         var row = Assert.Single(json.GetProperty("channels").EnumerateArray());
         Assert.Equal([padded, plain], row.GetProperty("groups").EnumerateArray().Select(group => group.GetString()));
+    }
+
+    [Fact]
+    public async Task OversizedM3uCacheLeavesTheLineupAndOtherGroupsAvailable()
+    {
+        const int limit = 256;
+        var other = Channel("m3u_other");
+        using var service = Service(_ => [_m3u, other], configuredTuners: SeparatePlaylists(), maxM3uCacheBytes: limit);
+        var writtenAt = _start.AddMinutes(1);
+        var first = JsonSerializer.Serialize(new[] { new { Id = _m3u.ExternalId, ChannelGroup = "News" } });
+        var second = JsonSerializer.Serialize(new[] { new { Id = other.ExternalId, ChannelGroup = "Movies" } });
+        WriteCacheJson("first", first.PadRight(limit + 1), writtenAt);
+        WriteCacheJson("second", second.PadRight(limit), writtenAt);
+        await service.RefreshSnapshotAsync(default);
+
+        var lineup = service.GetLineup(_viewer, default);
+        AssertPartial(lineup, (other, "Movies"));
+        Assert.Equal(2, lineup!.Channels.Length);
+
+        WriteCache("News", writtenAt);
+        await service.RefreshSnapshotAsync(default);
+        AssertComplete(service.GetLineup(_viewer, default), (_m3u, "News"), (other, "Movies"));
     }
 
     [Fact]

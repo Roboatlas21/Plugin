@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.14",
+        "changelog": "Show M3U groups after startup while Xtream loads. Keep pending Xtream recovery across guide refreshes and skip abandoned guide requests.",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.14/Moonfin.Server-3.1.1.14.zip",
+        "checksum": "99E04A7FCA9FD416AB92F9681E35BCE9",
+        "timestamp": "2026-12-14T20:54:22Z"
+      },
+      {
         "version": "3.1.1.13",
         "targetAbi": "10.10.0.0",
         "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.13/Moonfin.Server-3.1.1.13.zip",

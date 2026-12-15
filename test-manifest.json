@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.1.1.17",
+        "changelog": "Keep the first cache’s group labels when duplicate M3U caches agree, preserving the original spacing.",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.1.1.17/Moonfin.Server-3.1.1.17.zip",
+        "checksum": "C6C765FD39E0F10FDA125986021CAF9E",
+        "timestamp": "2026-12-15T00:45:56Z"
+      },
+      {
         "version": "3.1.1.16",
         "changelog": "Compare shared M3U group names exactly and keep the original spacing in the API response.",
         "targetAbi": "10.10.0.0",

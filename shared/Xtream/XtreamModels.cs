@@ -64,7 +64,7 @@ public sealed record VodItem(string Kind, string Id, string Name, string? Image 
     string? SeriesId = null, long? RunTimeTicks = null, string? ItemId = null,
     [property: JsonIgnore] string Extension = "mp4");
 public sealed record VodPage(IReadOnlyList<VodItem> Items, int TotalRecordCount);
-public sealed record VodSelection(string Kind, string Id, string? GroupId = null, string? SeriesId = null);
+public sealed record VodSelection(string Kind, string Id, string Account, string? GroupId = null, string? SeriesId = null);
 internal sealed class XtreamError(string message) : Exception(message);
 
 internal static class XtreamJson
@@ -86,7 +86,11 @@ internal static class XtreamJson
     {
         var seconds = info.Number("duration_secs");
         if (seconds > 0) return TimeSpan.FromSeconds(seconds.Value).Ticks;
-        return TimeSpan.TryParse(info.Read("duration"), System.Globalization.CultureInfo.InvariantCulture, out var d) && d > TimeSpan.Zero
-            ? d.Ticks : null;
+        var duration = info.Read("duration");
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        // TimeSpan interprets bare numbers as days. Xtream uses seconds.
+        if (double.TryParse(duration, System.Globalization.NumberStyles.Float, culture, out var value))
+            return value is > 0 and <= int.MaxValue ? TimeSpan.FromSeconds(value).Ticks : null;
+        return TimeSpan.TryParse(duration, culture, out var d) && d > TimeSpan.Zero ? d.Ticks : null;
     }
 }

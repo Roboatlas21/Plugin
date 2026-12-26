@@ -24,6 +24,26 @@ public sealed partial class XtreamChannel
     public Task<DynamicImageResponse> GetChannelImage(ImageType type, CancellationToken ct) =>
         Task.FromResult(new DynamicImageResponse());
 
+    // Neither host can query a batch of external IDs. Reuse the account's ID map across pages,
+    // never the viewer's favourites or resume state. Inserts and reads share the same gate.
+    private (string Prefix, DateTime Until, Dictionary<string, VodItem> Items)? _index;
+
+    public async Task<Dictionary<string, VodItem>> Index(XtreamSettings cfg, CancellationToken ct,
+        Guid? savedFor = null, bool resume = false)
+    {
+        if (savedFor != null) return await ReadIndex(cfg, ct, savedFor, resume);
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var prefix = cfg.Prefix;
+            if (_index is { } hit && hit.Prefix == prefix && hit.Until > DateTime.UtcNow) return hit.Items;
+            var items = await ReadIndex(cfg, ct);
+            _index = (prefix, DateTime.UtcNow.AddMinutes(1), items);
+            return items;
+        }
+        finally { _gate.Release(); }
+    }
+
     private static Dictionary<string, VodItem> IndexRows(IEnumerable<BaseItem> rows, string prefix) =>
         rows.Where(i => i.ExternalId?.StartsWith(prefix, StringComparison.Ordinal) == true)
             .ToDictionary(i => i.ExternalId, Stored, StringComparer.Ordinal);
@@ -55,7 +75,11 @@ public sealed partial class XtreamChannel
             return await Insert([Make(XtreamCatalogue.Key(prefix, series), series),
                 Make(XtreamCatalogue.Key(prefix, season), season, series.Name), media], ct);
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            _index = null;
+            _gate.Release();
+        }
     }
 
     private static ChannelItemInfo Make(string key, VodItem item, string? series = null)

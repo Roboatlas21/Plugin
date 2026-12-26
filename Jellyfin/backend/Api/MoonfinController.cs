@@ -121,14 +121,19 @@ public class MoonfinController : ControllerBase
     [HttpGet("Ping")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<MoonfinPingResponse> Ping([FromQuery] string? profile = null)
+    public async Task<ActionResult<MoonfinPingResponse>> Ping([FromServices] IAuthorizationService authorization,
+        [FromQuery] string? profile = null)
     {
         var config = MoonfinPlugin.Instance?.Configuration;
 
-        var xtream = (HttpContext?.RequestServices?.GetService(typeof(Xtream.XtreamStore)) as Xtream.XtreamStore)?.Current;
+        var xtream = (HttpContext.RequestServices.GetService(typeof(Xtream.XtreamStore)) as Xtream.XtreamStore)?.Current;
+        if (xtream is { Enabled: true } &&
+            !(await authorization.AuthorizeAsync(User, HttpContext, MediaBrowser.Common.Api.Policies.LiveTvAccess)).Succeeded)
+            xtream = null;
         return Ok(new MoonfinPingResponse
         {
             Installed = true,
+            VodAccount = xtream is { Enabled: true } ? xtream.Prefix : null,
             VodMovies = xtream is { Enabled: true, Movies: true },
             VodSeries = xtream is { Enabled: true, Series: true },
             Version = MoonfinPlugin.Instance?.Version.ToString() ?? "1.0.0.0",
@@ -1888,6 +1893,9 @@ public class MoonfinCopySettingsRequest
 /// </summary>
 public class MoonfinPingResponse
 {
+    [JsonPropertyName("vodAccount")]
+    public string? VodAccount { get; set; }
+
     [JsonPropertyName("vodMovies")]
     public bool VodMovies { get; set; }
 

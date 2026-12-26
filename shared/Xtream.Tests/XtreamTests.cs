@@ -214,7 +214,7 @@ public sealed class XtreamTests
             using var client = new XtreamClient(provider);
             var catalogue = new XtreamCatalogue(store, client, new SavedChannel(viewer));
             Task<VodPage?> Saved(string kind, bool resume, Guid? user) =>
-                catalogue.Items(kind, null, null, null, true, 0, 60, resume, user, default);
+                catalogue.Items(Account.Prefix, kind, null, null, null, true, 0, 60, resume, user, default);
 
             Assert.Null(await Saved("series", false, null));
             var favourites = await Saved("series", false, viewer);
@@ -222,6 +222,92 @@ public sealed class XtreamTests
             Assert.Equal("77", Assert.Single((await Saved("series", true, viewer))!.Items).ItemId);
             Assert.Equal("44", Assert.Single((await Saved("movie", true, viewer))!.Items).ItemId);
             Assert.Equal(0, provider.Calls);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("""{"duration":90}""")]
+    [InlineData("""{"duration_secs":0,"duration":90.0}""")]
+    [InlineData("""{"duration":"90"}""")]
+    [InlineData("""{"duration":"00:01:30"}""")]
+    [InlineData("""{"duration_secs":"90","duration":"00:00:10"}""")]
+    public void DurationsUseSecondsOrClockTime(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(TimeSpan.FromSeconds(90).Ticks, doc.RootElement.Duration());
+    }
+
+    [Fact]
+    public async Task StaleProviderRequestsCannotReadOrResolveReusedIds()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new XtreamStore(directory.FullName);
+            store.Save(Account with { Username = "another" });
+            var provider = new Provider(_ => throw new InvalidOperationException("Unexpected request."));
+            using var client = new XtreamClient(provider);
+            var catalogue = new XtreamCatalogue(store, client, new SavedChannel(Guid.NewGuid()));
+            Assert.Null(await catalogue.Groups(Account.Prefix, "movie", default));
+            Assert.Null(await catalogue.Items(Account.Prefix, "movie", "7", null, null, false, 0, 60, false, null, default));
+            Assert.Null(await catalogue.Resolve(new VodSelection("movie", "111", Account.Prefix, "7"), default));
+            Assert.Equal(0, provider.Calls);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private sealed class Tuner : IXtreamLiveTv
+    {
+        internal bool Fail;
+        internal readonly List<(bool Live, bool Epg)> Calls = [];
+        public Task Configure(string playlist, string guide, bool live, bool epg, CancellationToken ct)
+        {
+            Calls.Add((live, epg));
+            if (Fail)
+            {
+                Fail = false;
+                throw new InvalidOperationException("Failed after changing the tuner.");
+            }
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task FailedSyncRestoresBothFilesAccountAndTunerEvenOnFirstSetup()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new XtreamStore(directory.FullName);
+            var tuner = new Tuner { Fail = true };
+            using var client = new XtreamClient(new Provider(uri =>
+                uri.AbsolutePath.EndsWith("xmltv.php", StringComparison.Ordinal)
+                    ? $"<tv><channel id='1'/><programme channel='1'><title>{uri.Host}</title></programme></tv>"
+                    : uri.Query.Contains("get_live_categories") ? "[]"
+                    : uri.Query.Contains("get_live_streams") ? """[{"stream_id":"2","name":"News"}]"""
+                    : """{"user_info":{"auth":1}}"""));
+            var sync = new XtreamSync(store, client, tuner);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sync.Run(Account, default));
+            Assert.Equal((false, false), tuner.Calls.Last());
+            Assert.Empty(directory.GetFiles());
+
+            await sync.Run(Account, default);
+            var files = directory.GetFiles().ToDictionary(f => f.FullName, f => File.ReadAllText(f.FullName));
+            Assert.Equal(3, files.Count);
+            tuner.Fail = true;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                sync.Run(Account with { Url = "https://other.invalid" }, default));
+            Assert.Equal(Account.Url, store.Current.Url);
+            Assert.Equal((true, true), tuner.Calls.Last());
+            Assert.Equal(3, directory.GetFiles().Length);
+            foreach (var pair in files) Assert.Equal(pair.Value, File.ReadAllText(pair.Key));
+
+            tuner.Fail = true;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sync.Run(Account with { Enabled = false }, default));
+            Assert.Equal((true, true), tuner.Calls.Last());
+            Assert.True(store.Current.Enabled);
+            foreach (var pair in files) Assert.Equal(pair.Value, File.ReadAllText(pair.Key));
         }
         finally { directory.Delete(true); }
     }
@@ -243,6 +329,8 @@ public sealed class XtreamTests
             await File.WriteAllTextAsync(guide, "<tv/>");
             await Assert.ThrowsAsync<XtreamError>(() => XtreamSync.ValidateGuide(guide, default));
             await File.WriteAllTextAsync(guide, "<!DOCTYPE tv SYSTEM 'missing.dtd'><tv><channel id='1'/></tv>");
+            await Assert.ThrowsAsync<XtreamError>(() => XtreamSync.ValidateGuide(guide, default));
+            await File.WriteAllTextAsync(guide, "<!DOCTYPE tv SYSTEM 'missing.dtd'><tv><channel id='1'/><programme channel='1'/></tv>");
             await XtreamSync.ValidateGuide(guide, default);
         }
         finally { directory.Delete(true); }

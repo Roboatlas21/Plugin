@@ -29,19 +29,19 @@ public sealed class XtreamController(XtreamCatalogue catalogue, XtreamSync sync)
 
     [HttpGet("Vod/Groups")]
     [Authorize(Policy = Policies.LiveTvAccess)]
-    public Task<IActionResult> Groups([FromQuery] string kind, CancellationToken ct) =>
-        Run(async () => await catalogue.Groups(kind, ct) is { } groups ? Ok(groups) : NotFound(), ct);
+    public Task<IActionResult> Groups([FromQuery] string account, [FromQuery] string kind, CancellationToken ct) =>
+        Run(async () => await catalogue.Groups(account, kind, ct) is { } groups ? Ok(groups) : NotFound(), ct);
 
     [HttpGet("Vod/Items")]
     [Authorize(Policy = Policies.LiveTvAccess)]
-    public Task<IActionResult> Items([FromQuery] string kind, [FromQuery] string? groupId,
+    public Task<IActionResult> Items([FromQuery] string account, [FromQuery] string kind, [FromQuery] string? groupId,
         [FromQuery] string? seriesId, [FromQuery] int? season, [FromQuery] bool saved,
         [FromQuery] int start, [FromQuery] int limit, [FromQuery] bool resume,
         CancellationToken ct) => Run(async () =>
     {
         var user = this.GetUserIdFromClaims();
         if (saved && user == null) return Forbid();
-        var page = await catalogue.Items(kind, groupId, seriesId, season, saved, start, limit, resume, user, ct);
+        var page = await catalogue.Items(account, kind, groupId, seriesId, season, saved, start, limit, resume, user, ct);
         return page == null ? NotFound() : Ok(page);
     }, ct);
 

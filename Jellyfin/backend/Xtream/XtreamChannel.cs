@@ -46,12 +46,12 @@ public sealed partial class XtreamChannel(IServiceProvider services, XtreamStore
         ParentId = parent, GroupByPresentationUniqueKey = false, Recursive = false, EnableTotalRecordCount = false
     }).Items;
 
-    private IReadOnlyList<BaseItem> Entries(Guid channel) => Library.GetItemsResult(new InternalItemsQuery
+    private IReadOnlyList<BaseItem> Entries(Guid channel, string? key = null) => Library.GetItemsResult(new InternalItemsQuery
     {
-        ChannelIds = [channel], GroupByPresentationUniqueKey = false, EnableTotalRecordCount = false
+        ChannelIds = [channel], ExternalId = key, GroupByPresentationUniqueKey = false, EnableTotalRecordCount = false
     }).Items;
 
-    public async Task<Dictionary<string, VodItem>> Index(XtreamSettings cfg, CancellationToken ct,
+    private async Task<Dictionary<string, VodItem>> ReadIndex(XtreamSettings cfg, CancellationToken ct,
         Guid? savedFor = null, bool resume = false)
     {
         var root = await Root(ct);
@@ -73,7 +73,7 @@ public sealed partial class XtreamChannel(IServiceProvider services, XtreamStore
 
     private async Task<BaseItem> Ensure(Guid parent, ChannelItemInfo item, CancellationToken ct)
     {
-        BaseItem? Find() => Children(parent).SingleOrDefault(i => i.ExternalId == item.Id && i.ParentId == parent);
+        BaseItem? Find() => Entries(_root, item.Id).SingleOrDefault(i => i.ExternalId == item.Id && i.ParentId == parent);
         if (Find() is { } existing) return existing;
         // A fresh version bypasses Jellyfin's three-hour folder cache for this request only.
         _insertion.Value = new(parent, item, Guid.NewGuid().ToString("N"));
@@ -92,7 +92,7 @@ public sealed partial class XtreamChannel(IServiceProvider services, XtreamStore
     {
         var root = await Root(ct);
         var parent = string.IsNullOrEmpty(query.FolderId) ? root :
-            Entries(root).Single(i => i.ExternalId == query.FolderId).Id;
+            Entries(root, query.FolderId).Single(i => i.ExternalId == query.FolderId).Id;
 
         // Jellyfin deletes omitted siblings. Read the complete folder across accounts, including
         // inactive providers. Fail closed on an unexpected row instead of returning a partial list.
@@ -121,7 +121,7 @@ public sealed partial class XtreamChannel(IServiceProvider services, XtreamStore
     }
 
     private async Task<BaseItem?> FindMedia(string id, CancellationToken ct) =>
-        Entries(await Root(ct)).SingleOrDefault(i => i.ExternalId == id);
+        Entries(await Root(ct), id).SingleOrDefault(i => i.ExternalId == id);
 
     private async Task<string> Insert(ChannelItemInfo[] path, CancellationToken ct)
     {

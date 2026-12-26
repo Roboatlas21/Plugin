@@ -26,6 +26,7 @@ public sealed class SaveXtreamSettings : XtreamBody { }
 [Authenticated]
 public sealed class GetVodGroups : IReturn<object>
 {
+    public string Account { get; set; } = "";
     public string Kind { get; set; } = "";
 }
 
@@ -33,6 +34,7 @@ public sealed class GetVodGroups : IReturn<object>
 [Authenticated]
 public sealed class GetVodItems : IReturn<object>
 {
+    public string Account { get; set; } = "";
     public string Kind { get; set; } = "";
     public string? GroupId { get; set; }
     public string? SeriesId { get; set; }
@@ -76,10 +78,10 @@ public sealed class XtreamService(IApplicationHost host) : IService, IRequiresRe
             ?? throw new XtreamError("Missing Xtream settings.");
 
     public Task<object> Get(GetVodGroups request) => Run(false, async (service, _, ct) =>
-        await service.Catalogue.Groups(request.Kind, ct).ConfigureAwait(false));
+        await service.Catalogue.Groups(request.Account, request.Kind, ct).ConfigureAwait(false));
 
     public Task<object> Get(GetVodItems request) => Run(false, async (service, user, ct) =>
-        await service.Catalogue.Items(request.Kind, request.GroupId, request.SeriesId, request.Season,
+        await service.Catalogue.Items(request.Account, request.Kind, request.GroupId, request.SeriesId, request.Season,
             request.Saved, request.Start, request.Limit, request.Resume, user, ct).ConfigureAwait(false));
 
     public Task<object> Post(ResolveVodItem request) => Run(false, async (service, _, ct) =>

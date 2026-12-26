@@ -50,7 +50,7 @@ public sealed partial class XtreamChannel(ILibraryManager library, IUserManager 
         return library.GetItemList(query).SingleOrDefault(i => i.ExternalId == key);
     }
 
-    public Task<Dictionary<string, VodItem>> Index(XtreamSettings cfg, CancellationToken ct,
+    private Task<Dictionary<string, VodItem>> ReadIndex(XtreamSettings cfg, CancellationToken ct,
         Guid? savedFor = null, bool resume = false)
     {
         var query = InChannel();

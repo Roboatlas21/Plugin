@@ -33,19 +33,19 @@ public sealed class XtreamCatalogue(XtreamStore store, XtreamClient client, IXtr
         _ => false
     });
 
-    internal async Task<XtreamGroup[]?> Groups(string kind, CancellationToken ct)
+    internal async Task<XtreamGroup[]?> Groups(string account, string kind, CancellationToken ct)
     {
         var cfg = store.Current;
-        if (!Allowed(cfg, kind) || kind is not ("movie" or "series")) return null;
+        if (account != cfg.Prefix || !Allowed(cfg, kind) || kind is not ("movie" or "series")) return null;
         var groups = await client.Groups(cfg, kind, ct);
         return cfg == store.Current ? groups : null;
     }
 
-    internal async Task<VodPage?> Items(string kind, string? groupId, string? seriesId, int? season,
+    internal async Task<VodPage?> Items(string account, string kind, string? groupId, string? seriesId, int? season,
         bool saved, int start, int limit, bool resume, Guid? user, CancellationToken ct)
     {
         var cfg = store.Current;
-        if (!Allowed(cfg, kind) || (saved && (user == null || kind is not ("movie" or "series")))) return null;
+        if (account != cfg.Prefix || !Allowed(cfg, kind) || (saved && (user == null || kind is not ("movie" or "series")))) return null;
         var ids = await channel.Index(cfg, ct, saved ? user : null, resume);
         var prefix = cfg.Prefix;
         VodItem[] titles;
@@ -75,6 +75,7 @@ public sealed class XtreamCatalogue(XtreamStore store, XtreamClient client, IXtr
     internal async Task<string?> Resolve(VodSelection selection, CancellationToken ct)
     {
         var cfg = store.Current;
+        if (selection.Account != cfg.Prefix) return null;
         if (!Allowed(cfg, selection.Kind) || selection.Kind == "season" || !XtreamJson.Id(selection.Id)) return null;
 
         // Never accept a source URL, metadata or an arbitrary server item ID from the client.

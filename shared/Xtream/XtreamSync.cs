@@ -83,7 +83,8 @@ public sealed class XtreamSync(XtreamStore store, XtreamClient client, IXtreamLi
         await _sync.WaitAsync(ct);
         try
         {
-            var cfg = input?.Normalize(store.Current) ?? store.Current;
+            var previous = store.Current;
+            var cfg = input?.Normalize(previous) ?? previous;
             if (input is null && (!cfg.Enabled || !cfg.Live)) return;
             if (cfg.Enabled) await client.Authenticate(cfg, ct);
             store.Protect();
@@ -91,9 +92,19 @@ public sealed class XtreamSync(XtreamStore store, XtreamClient client, IXtreamLi
             var guide = Path.Combine(store.DirectoryPath, "guide.xml");
             var live = cfg.Enabled && cfg.Live;
             var epg = live && cfg.Guide;
-            if (live)
+            var changed = new Stack<(string Path, string? Backup)>();
+            void Publish(string path)
             {
-                try
+                var backup = File.Exists(path) ? path + ".previous" : null;
+                if (backup == null) File.Move(path + ".part", path);
+                else File.Replace(path + ".part", path, backup);
+                changed.Push((path, backup));
+            }
+
+            var configuring = false;
+            try
+            {
+                if (live)
                 {
                     await BuildPlaylist(cfg, playlist + ".part", ct);
                     if (epg)
@@ -102,18 +113,39 @@ public sealed class XtreamSync(XtreamStore store, XtreamClient client, IXtreamLi
                         await ValidateGuide(guide + ".part", ct);
                     }
                     ct.ThrowIfCancellationRequested();
-                    if (epg) XtreamStore.Publish(guide + ".part", guide);
-                    XtreamStore.Publish(playlist + ".part", playlist);
+                    if (epg) Publish(guide);
+                    Publish(playlist);
                 }
-                finally
-                {
-                    File.Delete(playlist + ".part");
-                    File.Delete(guide + ".part");
-                }
-            }
 
-            await liveTv.Configure(playlist, guide, live, epg, ct);
-            if (input != null) store.Save(cfg);
+                configuring = true;
+                await liveTv.Configure(playlist, guide, live, epg, ct);
+                ct.ThrowIfCancellationRequested();
+                if (input != null) store.Save(cfg);
+            }
+            catch
+            {
+                // Host configuration can fail after accepting the tuner but before saving XMLTV.
+                // Restore its inputs first, even if the HTTP request has already been cancelled.
+                foreach (var (path, backup) in changed)
+                {
+                    if (backup == null) File.Delete(path);
+                    else XtreamStore.Publish(backup, path);
+                }
+                if (configuring)
+                {
+                    var wasLive = previous.Enabled && previous.Live && File.Exists(playlist);
+                    await liveTv.Configure(playlist, guide, wasLive,
+                        wasLive && previous.Guide && File.Exists(guide), CancellationToken.None);
+                }
+                throw;
+            }
+            finally
+            {
+                File.Delete(playlist + ".part");
+                File.Delete(guide + ".part");
+            }
+            foreach (var (_, backup) in changed)
+                if (backup != null) File.Delete(backup);
             if (!live) File.Delete(playlist);
             if (!epg) File.Delete(guide);
         }
@@ -161,12 +193,14 @@ public sealed class XtreamSync(XtreamStore store, XtreamClient client, IXtreamLi
         using var reader = XmlReader.Create(path, settings);
         if (await reader.MoveToContentAsync() != XmlNodeType.Element || reader.LocalName != "tv")
             throw new XtreamError("Invalid XMLTV guide.");
-        bool hasChannels = false;
+        bool hasChannels = false, hasProgrammes = false;
         while (await reader.ReadAsync())
         {
             ct.ThrowIfCancellationRequested();
-            if (reader.NodeType == XmlNodeType.Element && reader.LocalName == "channel") hasChannels = true;
+            if (reader.NodeType != XmlNodeType.Element || reader.Depth != 1) continue;
+            if (reader.LocalName == "channel") hasChannels = true;
+            if (reader.LocalName == "programme") hasProgrammes = true;
         }
-        if (!hasChannels) throw new XtreamError("Empty XMLTV guide.");
+        if (!hasChannels || !hasProgrammes) throw new XtreamError("Empty XMLTV guide.");
     }
 }

@@ -83,6 +83,7 @@ namespace Emby.Plugins.Moonfin.Api
             return Json(new
             {
                 installed = true,
+                vodAccount = xtream is { Enabled: true } ? xtream.Prefix : null,
                 vodMovies = xtream is { Enabled: true, Movies: true },
                 vodSeries = xtream is { Enabled: true, Series: true },
                 version = Plugin.Instance?.Version.ToString() ?? "1.0.0.0",

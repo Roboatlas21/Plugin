@@ -2629,34 +2629,7 @@
                     <div class="verticalSection" id="xtreamPanel">
                         <h3 class="sectionTitle">Xtream Codes</h3>
                         <div class="fieldDescription">Only enable this for trusted users. Jellyfin can include your provider username and password in stream URLs sent to players, logs and local files. Use HTTPS when available.</div>
-                        <p><label><input type="checkbox" id="xtEnabled" /> Enable Xtream Codes</label></p>
-                        <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="xtUrl">Server URL</label>
-                            <input id="xtUrl" is="emby-input" type="text" placeholder="https://provider.example.com:8080" autocomplete="off" />
-                        </div>
-                        <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="xtUsername">Username</label>
-                            <input id="xtUsername" is="emby-input" type="text" autocomplete="off" />
-                        </div>
-                        <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="xtPassword">Password</label>
-                            <input id="xtPassword" is="emby-input" type="password" autocomplete="new-password" />
-                        </div>
-                        <div style="display:flex;flex-wrap:wrap;gap:1em">
-                            <label><input id="xtLive" type="checkbox" checked /> Live TV</label>
-                            <label><input id="xtGuide" type="checkbox" checked /> XMLTV guide</label>
-                            <label><input id="xtMovies" type="checkbox" checked /> VOD movies</label>
-                            <label><input id="xtSeries" type="checkbox" checked /> VOD series</label>
-                        </div>
-                        <div class="fieldDescription">Test the connection to choose live groups. Leave all groups unchecked to import every live group. VOD loads when you browse it in Moonfin.</div>
-                        <div id="xtGroupsPanel" hidden>
-                            <input is="emby-input" type="search" id="xtSearch" aria-label="Search live groups" placeholder="Search live groups" />
-                            <button type="button" is="emby-button" id="xtAll">Clear selection</button>
-                            <div id="xtGroups" style="max-height:16em;overflow:auto"></div>
-                        </div>
-                        <p id="xtStatus" role="status"></p>
-                        <button type="button" is="emby-button" id="xtTest" class="raised">Test connection</button>
-                        <button type="button" is="emby-button" id="xtSave" class="raised button-submit">Save Xtream settings</button>
+                        <!-- Xtream fields -->
                         <div class="fieldDescription">These settings save separately. Jellyfin refreshes the guide after sync. Schedule updates under Scheduled Tasks → Moonfin.</div>
                     </div>
                     <div class="verticalSection">
@@ -12851,102 +12824,7 @@
                 });
             }
 
-            function bindXtream(page) {
-                var panel = page.querySelector('#xtreamPanel');
-                if (!panel) return;
-                function field(name) { return panel.querySelector('#xt' + name); }
-                var selected = new Set();
-                var storedAccount = '';
-                var loading = false;
-                var switches = ['Enabled', 'Live', 'Guide', 'Movies', 'Series'];
-                function account() { return field('Url').value.trim().replace(/\/+$/, '') + '\n' + field('Username').value.trim(); }
-                function request(method, path, body) {
-                    return ApiClient.ajax({
-                        type: method, url: ApiClient.getUrl('Moonfin/Admin/Xtream' + path),
-                        data: body ? JSON.stringify(body) : undefined,
-                        contentType: 'application/json', dataType: 'json'
-                    });
-                }
-                function busy(value) {
-                    loading = value;
-                    field('Test').disabled = field('Save').disabled = value;
-                }
-                function status(value) { field('Status').textContent = value; }
-                function resetGroups() {
-                    if (storedAccount === account()) return;
-                    selected.clear();
-                    field('GroupsPanel').hidden = true;
-                }
-                function groups(list) {
-                    var box = field('Groups');
-                    box.textContent = '';
-                    field('Search').value = '';
-                    field('GroupsPanel').hidden = !list.length;
-                    list.forEach(function(group) {
-                        var row = document.createElement('label');
-                        row.style.cssText = 'display:block;padding:.45em 0';
-                        var check = document.createElement('input');
-                        check.type = 'checkbox';
-                        check.checked = selected.has(group.Id);
-                        check.onchange = function() {
-                            if (check.checked) selected.add(group.Id);
-                            else selected.delete(group.Id);
-                        };
-                        row.appendChild(check);
-                        row.appendChild(document.createTextNode(' ' + group.Name));
-                        box.appendChild(row);
-                    });
-                }
-                field('Url').onchange = field('Username').onchange = resetGroups;
-                field('All').onclick = function() {
-                    selected.clear();
-                    field('Groups').querySelectorAll('input').forEach(function(el) { el.checked = false; });
-                };
-                field('Search').oninput = function() {
-                    var q = this.value.trim().toLowerCase();
-                    field('Groups').querySelectorAll('label').forEach(function(row) {
-                        row.style.display = row.textContent.toLowerCase().indexOf(q) < 0 ? 'none' : 'block';
-                    });
-                };
-                async function submit(test) {
-                    if (loading) return;
-                    resetGroups();
-                    var body = { Url: field('Url').value, Username: field('Username').value,
-                        Password: field('Password').value, LiveGroups: Array.from(selected) };
-                    switches.forEach(function(k) { body[k] = field(k).checked; });
-                    busy(true);
-                    status(test ? 'Testing connection…' : 'Syncing Xtream settings…');
-                    try {
-                        var response = await request('POST', test ? '/Test' : '', body);
-                        storedAccount = account();
-                        if (test) {
-                            groups(response.Groups);
-                            status('Connected. ' + response.Groups.length + ' live groups available.');
-                        } else {
-                            field('Password').value = '';
-                            field('Password').placeholder = 'Leave blank to keep the saved password';
-                            status('Xtream settings saved. Reconnect Moonfin to refresh browsing options.');
-                        }
-                    } catch (error) {
-                        status('Could not ' + (test ? 'connect.' : 'save.') + ' Check the server address, credentials and selected live groups.');
-                    } finally { busy(false); }
-                }
-                field('Test').onclick = function() { submit(true); };
-                field('Save').onclick = function() { submit(false); };
-                busy(true);
-                groups([]);
-                request('GET', '').then(function(cfg) {
-                    switches.forEach(function(k) { field(k).checked = cfg[k]; });
-                    field('Url').value = cfg.Url;
-                    field('Username').value = cfg.Username;
-                    field('Password').value = '';
-                    field('Password').placeholder = cfg.HasPassword ? 'Leave blank to keep the saved password' : '';
-                    selected = new Set(cfg.LiveGroups);
-                    storedAccount = account();
-                    status(selected.size ? selected.size + ' live groups selected.' : '');
-                    busy(false);
-                }).catch(function() { status('Could not load Xtream settings. Reopen this page to retry.'); });
-            }
+            /* Xtream controller */
 
             document.addEventListener('pageshow', function(e) {
                 if (e.target.id !== 'MoonfinConfigPage') return;

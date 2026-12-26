@@ -38,7 +38,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Web/loader.js" LogicalName="Moonfin.Server.Web.loader.js" />
     <EmbeddedResource Include="Web/inject.html" LogicalName="Moonfin.Server.Web.inject.html" />
-    <EmbeddedResource Include="Pages/configPage.html" LogicalName="Moonfin.Server.Pages.configPage.html" />
+    <XtreamPage Include="Pages/configPage.html" />
     <EmbeddedResource Include="../../shared/EmulatorJS/player.html" LogicalName="Moonfin.Server.EmulatorJS.player.html" />
     <EmbeddedResource Include="../../shared/EmulatorJS/moonfin-bridge.js" LogicalName="Moonfin.Server.EmulatorJS.moonfin-bridge.js" />
     <EmbeddedResource Include="assets/*.png">
@@ -90,6 +90,8 @@
       <_Parameter2>$(MoonfinRelayAppKey)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
+
+  <Import Project="../../shared/Xtream/Dashboard.targets" />
 
   <Target Name="ValidateEmbeddedResourceSources" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('Pages/configPage.html')" Text="Required embedded resource Pages/configPage.html was not found." />

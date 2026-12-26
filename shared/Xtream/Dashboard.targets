@@ -1,0 +1,32 @@
+<Project>
+  <!-- Jellyfin inlines the controller. Emby embeds a separate JavaScript resource. -->
+  <UsingTask TaskName="RenderXtreamPage" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source Required="true" />
+      <Fragments Required="true" />
+      <Destination Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var page = File.ReadAllText(Source)
+            .Replace("<!-- Xtream fields -->", File.ReadAllText(Path.Combine(Fragments, "fields.html")).TrimEnd())
+            .Replace("/* Xtream controller */", File.ReadAllText(Path.Combine(Fragments, "controller.js")).TrimEnd());
+        Directory.CreateDirectory(Path.GetDirectoryName(Destination));
+        File.WriteAllText(Destination, page);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="EmbedXtreamPages" BeforeTargets="AssignTargetPaths"
+          Inputs="@(XtreamPage);$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)fields.html;$(MSBuildThisFileDirectory)controller.js"
+          Outputs="@(XtreamPage->'$(IntermediateOutputPath)xtream/%(Filename)%(Extension)')">
+    <RenderXtreamPage Source="%(XtreamPage.FullPath)" Fragments="$(MSBuildThisFileDirectory)"
+                      Destination="$(IntermediateOutputPath)xtream/%(XtreamPage.Filename)%(XtreamPage.Extension)" />
+    <ItemGroup>
+      <EmbeddedResource Include="@(XtreamPage->'$(IntermediateOutputPath)xtream/%(Filename)%(Extension)')"
+                        LogicalName="$(RootNamespace).Pages.%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+</Project>

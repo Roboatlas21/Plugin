@@ -23,6 +23,59 @@ public sealed class XtreamTests
     }
 
     [Fact]
+    public void DashboardEmbedsTheFormAndExactlyOneController()
+    {
+        var assembly = typeof(XtreamSync).Assembly;
+        var resources = assembly.GetManifestResourceNames();
+        string Read(string suffix)
+        {
+            var name = Assert.Single(resources, r => r.EndsWith(suffix, StringComparison.Ordinal));
+            using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);
+            return reader.ReadToEnd();
+        }
+
+        var html = Read(".Pages.configPage.html");
+        var script = html.Contains("__plugin/moonfinjs") ? Read(".Pages.moonfin.js") : html;
+        Assert.Contains("id=\"xtPassword\"", html);
+        Assert.Contains("id=\"xtSave\"", html);
+        Assert.Equal(2, script.Split("function bindXtream(").Length);
+        Assert.Contains("Moonfin/Admin/Xtream", script);
+        Assert.DoesNotContain("<!-- Xtream fields -->", html);
+        Assert.DoesNotContain("/* Xtream controller */", script);
+    }
+
+    private sealed class RefreshObserver : IProgress<double>, IXtreamLiveTv
+    {
+        internal readonly List<double> Values = [];
+        public void Report(double value) => Values.Add(value);
+        public Task Configure(string playlist, string guide, bool live, bool epg, CancellationToken ct) =>
+            throw new InvalidOperationException("A disabled or failed refresh must leave live sources alone.");
+    }
+
+    [Fact]
+    public async Task ScheduledRefreshReportsSuccessRedactsFailuresAndHonoursCancellation()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new XtreamStore(dir.FullName);
+            var observer = new RefreshObserver();
+            using var client = new XtreamClient(new Provider(uri => throw new InvalidOperationException(uri.ToString())));
+            var sync = new XtreamSync(store, client, observer);
+            await sync.Refresh(observer, default);
+            Assert.Equal(100, Assert.Single(observer.Values));
+
+            store.Save(Account);
+            var error = await Assert.ThrowsAsync<XtreamError>(() => sync.Refresh(observer, default));
+            Assert.DoesNotContain("password", error.Message);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                sync.Refresh(observer, new CancellationToken(canceled: true)));
+            Assert.Single(observer.Values);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public void PasswordReuseAndHistoryAreScopedToTheProviderAccount()
     {
         var current = Account;

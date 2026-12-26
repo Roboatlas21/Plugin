@@ -6359,34 +6359,7 @@
                     <div class="verticalSection" id="xtreamPanel">
                         <h3 class="sectionTitle">Xtream Codes</h3>
                         <div class="fieldDescription">Only enable this if you trust all server users. Anyone with an existing item ID may be able to play it, even without Live TV access. Emby can include your provider username and password in playback responses, logs and local files. Use HTTPS when available.</div>
-                        <p><label><input type="checkbox" id="xtEnabled" /> Enable Xtream Codes</label></p>
-                        <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="xtUrl">Server URL</label>
-                            <input id="xtUrl" is="emby-input" type="text" placeholder="https://provider.example.com:8080" autocomplete="off" />
-                        </div>
-                        <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="xtUsername">Username</label>
-                            <input id="xtUsername" is="emby-input" type="text" autocomplete="off" />
-                        </div>
-                        <div class="inputContainer">
-                            <label class="inputLabel inputLabelUnfocused" for="xtPassword">Password</label>
-                            <input id="xtPassword" is="emby-input" type="password" autocomplete="new-password" />
-                        </div>
-                        <div style="display:flex;flex-wrap:wrap;gap:1em">
-                            <label><input id="xtLive" type="checkbox" checked /> Live TV</label>
-                            <label><input id="xtGuide" type="checkbox" checked /> XMLTV guide</label>
-                            <label><input id="xtMovies" type="checkbox" checked /> VOD movies</label>
-                            <label><input id="xtSeries" type="checkbox" checked /> VOD series</label>
-                        </div>
-                        <div class="fieldDescription">Test the connection to choose live groups. Leave all groups unchecked to import every live group. VOD loads when you browse it in Moonfin.</div>
-                        <div id="xtGroupsPanel" hidden>
-                            <input is="emby-input" type="search" id="xtSearch" aria-label="Search live groups" placeholder="Search live groups" />
-                            <button type="button" is="emby-button" id="xtAll">Clear selection</button>
-                            <div id="xtGroups" style="max-height:16em;overflow:auto"></div>
-                        </div>
-                        <p id="xtStatus" role="status"></p>
-                        <button type="button" is="emby-button" id="xtTest" class="raised">Test connection</button>
-                        <button type="button" is="emby-button" id="xtSave" class="raised button-submit">Save Xtream settings</button>
+                        <!-- Xtream fields -->
                         <div class="fieldDescription">These settings save separately. Live TV and DVR require Emby Premiere. The VOD channel is hidden from My Media by default. Played and saved items can still appear in search. Schedule updates under Scheduled Tasks → Moonfin.</div>
                     </div>
                     <div class="verticalSection">

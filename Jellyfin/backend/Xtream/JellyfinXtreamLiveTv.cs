@@ -55,15 +55,8 @@ public sealed class XtreamRefreshTask(XtreamSync sync) : IScheduledTask
     public string Description => "Update the Moonbase playlist and XMLTV file, then refresh Jellyfin Live TV.";
     public string Category => "Moonfin";
 
-    public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
-    {
-        try { await sync.Run(null, cancellationToken); }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new XtreamError("Xtream refresh failed. Check the connection in Moonbase Live TV settings.");
-        }
-        progress.Report(100);
-    }
+    public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken) =>
+        sync.Refresh(progress, cancellationToken);
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() =>
         [TaskTriggers.Daily(TimeSpan.FromHours(3))];

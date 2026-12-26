@@ -59,16 +59,8 @@ public sealed class XtreamRefreshTask : IScheduledTask
     public string Description => "Update the Moonbase playlist and XMLTV file, then refresh Emby Live TV.";
     public string Category => "Moonfin";
 
-    public async Task Execute(CancellationToken cancellationToken, IProgress<double> progress)
-    {
-        if (PluginServices.Xtream is not { } integration) return;
-        try { await integration.Sync.Run(null, cancellationToken).ConfigureAwait(false); }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new XtreamError("Xtream refresh failed. Check the connection in Moonbase Live TV settings.");
-        }
-        progress.Report(100);
-    }
+    public Task Execute(CancellationToken cancellationToken, IProgress<double> progress) =>
+        PluginServices.Xtream?.Sync.Refresh(progress, cancellationToken) ?? Task.CompletedTask;
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() =>
         [new TaskTriggerInfo { Type = TaskTriggerInfo.TriggerDaily, TimeOfDayTicks = TimeSpan.FromHours(3).Ticks }];

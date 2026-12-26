@@ -37,8 +37,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Pages\configPage.html" />
-    <EmbeddedResource Include="Pages\moonfin.js" />
+    <XtreamPage Include="Pages/configPage.html;Pages/moonfin.js" />
     <EmbeddedResource Include="../../shared/EmulatorJS/player.html" LogicalName="Emby.Plugins.Moonfin.EmulatorJS.player.html" />
     <EmbeddedResource Include="../../shared/EmulatorJS/moonfin-bridge.js" LogicalName="Emby.Plugins.Moonfin.EmulatorJS.moonfin-bridge.js" />
     <EmbeddedResource Include="Web\loader.js" />
@@ -87,6 +86,8 @@
       <_Parameter2>$(MoonfinRelayAppKey)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
+
+  <Import Project="../../shared/Xtream/Dashboard.targets" />
 
   <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(OS)' == 'Windows_NT'">
     <Exec Command="copy $(TargetPath) %AppData%\Emby-Server\programdata\plugins\" />

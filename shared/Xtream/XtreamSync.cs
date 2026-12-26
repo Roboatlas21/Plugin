@@ -68,6 +68,16 @@ public sealed class XtreamSync(XtreamStore store, XtreamClient client, IXtreamLi
 {
     private readonly SemaphoreSlim _sync = new(1, 1);
 
+    internal async Task Refresh(IProgress<double> progress, CancellationToken ct)
+    {
+        try { await Run(null, ct).ConfigureAwait(false); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            throw new XtreamError("Xtream refresh failed. Check the connection in Moonbase Live TV settings.");
+        }
+        progress.Report(100);
+    }
+
     internal async Task Run(XtreamSettings? input, CancellationToken ct)
     {
         await _sync.WaitAsync(ct);

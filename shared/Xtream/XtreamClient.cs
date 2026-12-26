@@ -1,8 +1,9 @@
 using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
 
-namespace Moonfin.Server.Xtream;
+namespace Moonfin.Xtream;
 
 public sealed class XtreamClient : IDisposable
 {
@@ -11,6 +12,13 @@ public sealed class XtreamClient : IDisposable
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 60000 });
     private readonly SemaphoreSlim[] _locks = Enumerable.Range(0, 16).Select(_ => new SemaphoreSlim(1)).ToArray();
 
+#if NETSTANDARD2_1
+    public XtreamClient() : this(new HttpClientHandler
+    {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+        UseCookies = false
+    }) { }
+#else
     public XtreamClient() : this(new SocketsHttpHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
@@ -18,6 +26,7 @@ public sealed class XtreamClient : IDisposable
         UseCookies = false
     }) { }
 
+#endif
     internal XtreamClient(HttpMessageHandler handler)
     {
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(2), MaxResponseContentBufferSize = 96 * 1024 * 1024 };
@@ -31,7 +40,7 @@ public sealed class XtreamClient : IDisposable
         {
             using var response = await _http.GetAsync(account.Api(action, key, id), ct);
             if (!response.IsSuccessStatusCode) throw new XtreamError("The provider rejected the request. Check the connection and credentials.");
-            await using var data = await response.Content.ReadAsStreamAsync(ct);
+            await using var data = await response.Content.ReadAsStreamAsync();
             return await JsonDocument.ParseAsync(data, cancellationToken: ct);
         }
         catch (Exception e) when (e is HttpRequestException or IOException or JsonException or OperationCanceledException && !ct.IsCancellationRequested)
@@ -57,7 +66,8 @@ public sealed class XtreamClient : IDisposable
         using var response = await _http.GetAsync(account.Api(xml: true), HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (!response.IsSuccessStatusCode) throw new XtreamError("Could not download XMLTV.");
         await using var output = File.Create(file);
-        await response.Content.CopyToAsync(output, deadline.Token);
+        using var stream = await response.Content.ReadAsStreamAsync();
+        await stream.CopyToAsync(output, 81920, deadline.Token);
     }
 
     private async Task<T[]> Cached<T>(XtreamSettings cfg, string action, string? key, string? id,
@@ -90,7 +100,7 @@ public sealed class XtreamClient : IDisposable
             _ => throw new XtreamError("Unknown category type.")
         }, null, null, data => ArrayOf(data)
             .Select(i => new XtreamGroup(i.Read("category_id"), i.Read("category_name")))
-            .Where(g => g.Name.Length > 0 && g.Id.Length > 0).DistinctBy(g => g.Id).ToArray(), ct);
+            .Where(g => g.Name.Length > 0 && g.Id.Length > 0).GroupBy(i => i.Id).Select(g => g.First()).ToArray(), ct);
 
     internal static string? Artwork(XtreamSettings cfg, string? url)
     {
@@ -116,7 +126,7 @@ public sealed class XtreamClient : IDisposable
                 .Select(i => new VodItem(kind, i.Read(movie ? "stream_id" : "series_id"), i.Read("name"),
                     Artwork(cfg, i.Text(movie ? "stream_icon" : "cover")), i.Text("plot"), i.Number("year"),
                     RunTimeTicks: i.Duration(), Extension: XtreamJson.Format(i.Read("container_extension"))))
-                .Where(t => XtreamJson.Id(t.Id) && t.Name.Length > 0).DistinctBy(t => t.Id).ToArray(), ct);
+                .Where(t => XtreamJson.Id(t.Id) && t.Name.Length > 0).GroupBy(i => i.Id).Select(g => g.First()).ToArray(), ct);
     }
 
     internal Task<VodItem[]> Episodes(XtreamSettings cfg, string series, CancellationToken ct)
@@ -158,7 +168,7 @@ public sealed class XtreamClient : IDisposable
                     }
                 }
             }
-            return items.DistinctBy(i => i.Id).OrderBy(i => i.Season).ThenBy(i => i.Number).ToArray();
+            return items.GroupBy(i => i.Id).Select(g => g.First()).OrderBy(i => i.Season).ThenBy(i => i.Number).ToArray();
         }, ct);
     }
 

@@ -36,6 +36,7 @@
     <Compile Include="../../../shared/Calendar.Tests/*.cs" Link="Calendar/%(Filename)%(Extension)" />
     <Compile Include="../../../shared/Themes.Tests/*.cs" Link="Themes/%(Filename)%(Extension)" />
     <Compile Include="../../../shared/LiveTv.Tests/*.cs" Link="LiveTv/%(Filename)%(Extension)" />
+    <Compile Include="../../../shared/Xtream.Tests/*.cs" Link="Xtream/%(Filename)%(Extension)" />
     <Compile Include="../../../shared/Notifications.Tests/*.cs" Link="Notifications/%(Filename)%(Extension)" />
     <Compile Include="../../../shared/MiniGames.Tests/*.cs" Link="MiniGames/%(Filename)%(Extension)" />
     <Compile Include="../../../shared/Pin.Tests/*.cs" Link="Pin/%(Filename)%(Extension)" />

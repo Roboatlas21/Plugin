@@ -1,9 +1,8 @@
 using System.Net;
 using System.Text.Json;
-using Moonfin.Server.Xtream;
 using Xunit;
 
-namespace Moonfin.Server.Tests;
+namespace Moonfin.Xtream.Tests;
 
 public sealed class XtreamTests
 {
@@ -115,6 +114,50 @@ public sealed class XtreamTests
         Assert.Equal(1, ep.Season);
         Assert.Equal(2, ep.Number);
         Assert.Equal(TimeSpan.FromSeconds(90).Ticks, ep.RunTimeTicks);
+    }
+
+    private sealed class SavedChannel(Guid viewer) : IXtreamChannel
+    {
+        public Task<Dictionary<string, VodItem>> Index(XtreamSettings cfg, CancellationToken ct,
+            Guid? savedFor = null, bool resume = false)
+        {
+            Assert.Equal(viewer, savedFor);
+            var items = new[]
+            {
+                new VodItem("series", "1", "Series", ItemId: "55"),
+                new VodItem("episode", "1", "Episode", ItemId: "77"),
+                new VodItem("movie", "1", "Movie", ItemId: "44")
+            };
+            return Task.FromResult(items.ToDictionary(i => XtreamCatalogue.Key(cfg.Prefix, i)));
+        }
+
+        public Task<string> Resolve(XtreamSettings cfg, VodItem item, VodItem? series, CancellationToken ct) =>
+            throw new InvalidOperationException("Browsing must never create items.");
+    }
+
+    [Fact]
+    public async Task SavedSeriesIncludeFavouriteParentsButResumeOnlyPlayableEpisodes()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new XtreamStore(directory.FullName);
+            store.Save(Account);
+            var viewer = Guid.NewGuid();
+            var provider = new Provider(_ => throw new InvalidOperationException("Saved items are local."));
+            using var client = new XtreamClient(provider);
+            var catalogue = new XtreamCatalogue(store, client, new SavedChannel(viewer));
+            Task<VodPage?> Saved(string kind, bool resume, Guid? user) =>
+                catalogue.Items(kind, null, null, null, true, 0, 60, resume, user, default);
+
+            Assert.Null(await Saved("series", false, null));
+            var favourites = await Saved("series", false, viewer);
+            Assert.Equal(new[] { "55", "77" }, favourites!.Items.Select(i => i.ItemId));
+            Assert.Equal("77", Assert.Single((await Saved("series", true, viewer))!.Items).ItemId);
+            Assert.Equal("44", Assert.Single((await Saved("movie", true, viewer))!.Items).ItemId);
+            Assert.Equal(0, provider.Calls);
+        }
+        finally { directory.Delete(true); }
     }
 
     [Fact]

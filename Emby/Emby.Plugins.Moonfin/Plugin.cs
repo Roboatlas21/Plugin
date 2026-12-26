@@ -83,6 +83,8 @@ namespace Emby.Plugins.Moonfin
         public ConfigBackupService? ConfigBackup { get; private set; }
         public WatchPartyEngine? WatchParty { get; private set; }
 
+        internal global::Moonfin.Xtream.XtreamStore XtreamStore { get; }
+
         public Plugin(IApplicationPaths applicationPaths, IXmlSerializer xmlSerializer, ILogManager logManager)
             : base(applicationPaths, xmlSerializer)
         {
@@ -90,6 +92,8 @@ namespace Emby.Plugins.Moonfin
             GamesHost.Config = () => Instance?.Configuration;
             GamesHost.DataFolderPath = () => Instance?.DataFolderPath;
             _logger = logManager.GetLogger("Moonfin");
+            XtreamStore = new global::Moonfin.Xtream.XtreamStore(
+                Path.Combine(applicationPaths.DataPath, "Moonfin", "xtream"), warning => _logger.Warn("{0}", warning));
             _logger.Info("Moonfin plugin loaded", 0);
         }
 

@@ -19,6 +19,9 @@
       <PrivateAssets>all</PrivateAssets>
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>
+    <!-- Emby supplies the cache. Keep the transitive logging types out of SharedCodeShims. -->
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="8.0.1" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" PrivateAssets="all" ExcludeAssets="all" />
     <PackageReference Include="System.Text.Json" Version="8.0.5">
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>
@@ -52,6 +55,7 @@
     <Compile Include="../../shared/Calendar/*.cs" Link="Calendar/%(Filename)%(Extension)" />
     <Compile Include="../../shared/Themes/*.cs" Link="Themes/%(Filename)%(Extension)" />
     <Compile Include="../../shared/LiveTv/*.cs" Link="LiveTv/%(Filename)%(Extension)" />
+    <Compile Include="../../shared/Xtream/*.cs" Link="Xtream/%(Filename)%(Extension)" />
     <Compile Include="../../shared/Notifications/*.cs" Link="Notifications/%(Filename)%(Extension)" />
     <Compile Include="../../shared/MiniGames/*.cs" Link="MiniGames/%(Filename)%(Extension)" />
     <Compile Include="../../shared/Pin/*.cs" Link="Pin/%(Filename)%(Extension)" />

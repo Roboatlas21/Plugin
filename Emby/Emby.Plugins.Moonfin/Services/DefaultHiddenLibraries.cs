@@ -47,10 +47,22 @@ namespace Emby.Plugins.Moonfin.Services
             return missing.Length == 0 ? null : existing.Concat(missing).ToArray();
         }
 
-        private void Apply(IEnumerable<User> users)
+        private string? _xtreamId;
+
+        // Emby discovers every IChannel, even before an account is configured.
+        // Exclude only our channel from the two home lists, leaving access and other libraries alone.
+        internal void HideXtream(string channelId)
         {
-            var configuration = Plugin.Instance?.Configuration;
+            if (Interlocked.Exchange(ref _xtreamId, channelId) == channelId) return;
+            Apply(_userManager.GetUserList(new UserQuery()), channelId);
+        }
+
+        private void Apply(IEnumerable<User> users, string? xtreamOnly = null)
+        {
+            var configuration = xtreamOnly == null ? Plugin.Instance?.Configuration : null;
             var hidden = CleanIds(configuration?.DefaultHiddenLibraryIds);
+            if ((xtreamOnly ?? _xtreamId) is { } channelId)
+                hidden.Add(channelId);
             // A hidden library leaves the recently added rows too.
             var hiddenFromLatest = hidden
                 .Union(CleanIds(configuration?.DefaultHiddenFromLatestLibraryIds), StringComparer.OrdinalIgnoreCase)

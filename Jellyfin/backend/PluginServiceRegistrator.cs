@@ -25,11 +25,17 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     /// <inheritdoc />
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
-        serviceCollection.AddSingleton<Xtream.XtreamStore>();
+        serviceCollection.AddSingleton(sp => new Xtream.XtreamStore(
+            Path.Combine(sp.GetRequiredService<MediaBrowser.Controller.Configuration.IServerConfigurationManager>()
+                .ApplicationPaths.DataPath, "Moonfin", "xtream"),
+            warning => sp.GetRequiredService<ILogger<Xtream.XtreamStore>>().LogWarning("{Warning}", warning)));
+        serviceCollection.AddSingleton<Xtream.IXtreamLiveTv, JellyfinXtreamLiveTv>();
+        serviceCollection.AddSingleton<Xtream.XtreamCatalogue>();
         serviceCollection.AddSingleton<Xtream.XtreamClient>();
         serviceCollection.AddSingleton<Xtream.XtreamSync>();
-        serviceCollection.AddSingleton<Xtream.XtreamChannel>();
-        serviceCollection.AddSingleton<MediaBrowser.Controller.Channels.IChannel>(sp => sp.GetRequiredService<Xtream.XtreamChannel>());
+        serviceCollection.AddSingleton<XtreamChannel>();
+        serviceCollection.AddSingleton<Xtream.IXtreamChannel>(sp => sp.GetRequiredService<XtreamChannel>());
+        serviceCollection.AddSingleton<MediaBrowser.Controller.Channels.IChannel>(sp => sp.GetRequiredService<XtreamChannel>());
         serviceCollection.AddSingleton<LiveTvChannelGroupsService>();
         serviceCollection.AddHostedService<LiveTvChannelGroupsSnapshotWorker>();
         serviceCollection.AddSingleton<MoonfinSettingsService>();

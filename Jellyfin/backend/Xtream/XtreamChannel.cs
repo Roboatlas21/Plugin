@@ -11,10 +11,12 @@ using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.DependencyInjection;
 using Moonfin.Server.Helpers;
 
-namespace Moonfin.Server.Xtream;
+using Moonfin.Xtream;
+
+namespace Moonfin.Server.Services;
 
 /// <summary>Jellyfin stores the items people use. Catalogue reads never enumerate this channel through Jellyfin.</summary>
-public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) : IChannel, IRequiresMediaInfoCallback
+public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) : IChannel, IRequiresMediaInfoCallback, IXtreamChannel
 {
     // Resolving IChannelManager while Jellyfin discovers its channels would create a DI cycle.
     private ILibraryManager Library => services.GetRequiredService<ILibraryManager>();
@@ -58,9 +60,7 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
         ChannelIds = [channel], GroupByPresentationUniqueKey = false, EnableTotalRecordCount = false
     }).Items;
 
-    internal static string Key(XtreamSettings config, VodItem item) => config.Prefix + item.Kind + "." + item.Id;
-
-    internal async Task<Dictionary<string, BaseItem>> Index(XtreamSettings cfg, CancellationToken ct,
+    public async Task<Dictionary<string, VodItem>> Index(XtreamSettings cfg, CancellationToken ct,
         Guid? savedFor = null, bool resume = false)
     {
         var root = await Root(ct);
@@ -79,10 +79,12 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
         }
         else entries = Entries(root);
         return entries.Where(i => i.ExternalId?.StartsWith(prefix, StringComparison.Ordinal) == true)
-            .ToDictionary(i => i.ExternalId, StringComparer.Ordinal);
+            .ToDictionary(i => i.ExternalId, i => XtreamCatalogue.Stored(i.ExternalId[prefix.Length..],
+                i.Id.ToString("N"), i.Name, i.Overview, i.ProductionYear, i.IndexNumber, i.ParentIndexNumber, i.RunTimeTicks),
+                StringComparer.Ordinal);
     }
 
-    internal async Task<string> Resolve(XtreamSettings config, VodItem title, VodItem? series, CancellationToken ct)
+    public async Task<string> Resolve(XtreamSettings config, VodItem title, VodItem? series, CancellationToken ct)
     {
         // Include Jellyfin's reconciliation (not just the provider callback) in the critical section.
         await _gate.WaitAsync(ct);
@@ -156,7 +158,7 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
     {
         var info = new ChannelItemInfo
         {
-            Id = Key(cfg, item), Name = item.Name, RunTimeTicks = item.RunTimeTicks, Overview = item.Summary,
+            Id = XtreamCatalogue.Key(cfg.Prefix, item), Name = item.Name, RunTimeTicks = item.RunTimeTicks, Overview = item.Summary,
             ImageUrl = item.Image,
             IndexNumber = item.Number, ParentIndexNumber = item.Season, SeriesName = seriesName, ProductionYear = item.Year
         };

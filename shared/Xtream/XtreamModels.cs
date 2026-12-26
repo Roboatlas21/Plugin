@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace Moonfin.Server.Xtream;
+namespace Moonfin.Xtream;
 
 // The admin API never serializes this type back to a client.
 public sealed record XtreamSettings
@@ -20,8 +20,15 @@ public sealed record XtreamSettings
 
     // An account change must not associate a different title with a user's history.
     [JsonIgnore]
-    public string Prefix => "moonfin.xt." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-        System.Text.Encoding.UTF8.GetBytes(Url + "\n" + Username)))[..24] + ".";
+    public string Prefix
+    {
+        get
+        {
+            using var hash = System.Security.Cryptography.SHA256.Create();
+            var bytes = hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(Url + "\n" + Username));
+            return "moonfin.xt." + BitConverter.ToString(bytes, 0, 12).Replace("-", "") + ".";
+        }
+    }
 
     internal Uri Api(string? action = null, string? key = null, string? value = null, bool xml = false)
     {
@@ -70,8 +77,9 @@ internal static class XtreamJson
 
     internal static string? Text(this JsonElement item, string key) => item.Read(key) is { Length: > 0 } s ? s : null;
     internal static int? Number(this JsonElement item, string key) => int.TryParse(item.Read(key), out var n) ? n : null;
-    internal static bool Id(string? id) => id is { Length: > 0 and <= 20 } && id.All(char.IsAsciiDigit);
-    internal static string Format(string ext) => ext.Length is > 0 and <= 8 && ext.All(char.IsAsciiLetterOrDigit)
+    internal static bool Id(string? id) => id is { Length: > 0 and <= 20 } && id.All(c => c is >= '0' and <= '9');
+    internal static string Format(string ext) => ext.Length is > 0 and <= 8 && ext.All(c =>
+        c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9')
         ? ext.ToLowerInvariant() : "mp4";
 
     internal static long? Duration(this JsonElement info)

@@ -83,6 +83,9 @@ namespace Emby.Plugins.Moonfin
 
             _hiddenLibraries = new Services.DefaultHiddenLibraries(_userManager, _logManager.GetLogger("Moonfin"));
             PluginServices.HiddenLibraries = _hiddenLibraries;
+            PluginServices.Xtream = new Services.XtreamIntegration(plugin.XtreamStore, _appHost, _liveTvManager);
+            if (Services.XtreamChannel.FindRoot(_libraryManager) is { } channel)
+                _hiddenLibraries.HideXtream(channel.Id.ToString("N"));
 
             StartIncompleteRecordings(plugin);
 
@@ -200,6 +203,8 @@ namespace Emby.Plugins.Moonfin
             _calendarReminders?.Dispose();
             _calendarReminders = null;
 
+            PluginServices.Xtream?.Dispose();
+            PluginServices.Xtream = null;
             _hiddenLibraries?.Dispose();
             PluginServices.HiddenLibraries = null;
 
@@ -238,5 +243,6 @@ namespace Emby.Plugins.Moonfin
         public static RecordingOwnershipService? RecordingOwners { get; set; }
         public static ILiveTvRecordingHost? RecordingHost { get; set; }
         public static Services.DefaultHiddenLibraries? HiddenLibraries { get; set; }
+        public static Services.XtreamIntegration? Xtream { get; set; }
     }
 }

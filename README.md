@@ -162,15 +162,17 @@ Open your server dashboard, go to Plugins, and select **Moonbase**. The [Admin G
 - Web startup options and custom theme uploads
 
 <details>
-<summary><b>Xtream Codes on Jellyfin</b></summary>
+<summary><b>Xtream Codes on Jellyfin and Emby</b></summary>
 
-Only enable Xtream for trusted users. The provider account is shared. Jellyfin can include the username and password in playback responses, local files and FFmpeg logs. Protect those files and backups, and use HTTPS when available.
+**Use Xtream only on servers where you trust every user.** The provider account is shared. Both servers can include the provider username and password in playback responses, local files and FFmpeg logs. Protect those files and backups and use HTTPS when available.
 
-1. In **Moonbase → Live TV**, enable Xtream Codes and enter the provider's base URL, username and password. Use **Test connection** to list the live groups. Selecting a subset reduces the number of channels Jellyfin has to index. Leaving the selection empty imports all live groups.
-2. Choose Live TV, XMLTV, movies and series as needed. Use **Save Xtream settings**. Moonbase manages its own entries in Jellyfin's M3U tuner and XMLTV settings. The daily refresh is under **Scheduled Tasks → Moonfin**. Existing tuners keep their own settings.
-3. Reconnect Moonfin and open **Live TV → Guide → Browse**. Live channels use the normal guide and recording controls. Movies and series load by group. Moonbase creates hidden Jellyfin channel items on demand for playback, favourites and watched status. Progress and favourites belong to each Jellyfin user.
+1. In **Moonbase → Live TV**, enable Xtream Codes and enter the provider's base URL, username and password. Choose **Test connection** to list the live groups. Selecting a subset reduces the number of channels the server has to index. Leaving the selection empty imports all live groups.
+2. Choose Live TV, XMLTV, movies and series as needed. Select **Save Xtream settings**. Moonbase manages its own M3U tuner and XMLTV source and leaves other tuners alone. Adjust the daily refresh under **Scheduled Tasks → Moonfin**. [Emby Live TV and DVR require Emby Premiere](https://www.emby.media/support/articles/Live-TV.html). For VOD alone, uncheck Live TV.
+3. Reconnect Moonfin and open **Live TV → Guide → Browse**. Live channels use the normal guide and recording controls. Movies and series load by group. When you play, favourite or mark a title watched, Moonbase creates the necessary server channel items on demand. Progress and favourites belong to each user.
 
-The catalogue endpoints require Live TV access. Hiding the channel keeps it out of the channel list and does not provide access control for existing item IDs. Disabling the integration removes its live sources and keeps the saved account and viewing history. Clear the server URL while disabling it to remove the saved credentials from Moonbase.
+The Moonbase catalogue requires Live TV access, including for VOD-only setups. Jellyfin hides the channel from its channel list. On Emby, Moonbase adds its channel to each user's My Media and Latest exclusions. Items may still appear in search. Anyone with access to an existing item ID may be able to request playback through the server's own API even if Moonbase denies catalogue access.
+
+Disabling Xtream removes its live sources and keeps the saved account and viewing history. To remove the saved credentials from Moonbase, clear the server URL while disabling Xtream.
 
 </details>
 

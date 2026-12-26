@@ -73,6 +73,8 @@ namespace Emby.Plugins.Moonfin.Api
         public object Get(GetPingRequest request)
         {
             var config = Plugin.Instance?.Configuration;
+            var xtream = AuthHelpers.GetCurrentUser(Request, _authContext)?.Policy?.EnableLiveTvAccess == true
+                ? Plugin.Instance?.XtreamStore.Current : null;
             var seerrEnabled = config?.SeerrEnabled ?? false;
             var seerrUrl = seerrEnabled ? config?.SeerrUrl : null;
 
@@ -81,6 +83,8 @@ namespace Emby.Plugins.Moonfin.Api
             return Json(new
             {
                 installed = true,
+                vodMovies = xtream is { Enabled: true, Movies: true },
+                vodSeries = xtream is { Enabled: true, Series: true },
                 version = Plugin.Instance?.Version.ToString() ?? "1.0.0.0",
                 settingsSyncEnabled = config?.EnableSettingsSync ?? false,
                 serverName = "Emby",

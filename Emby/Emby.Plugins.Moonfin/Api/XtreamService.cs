@@ -9,19 +9,18 @@ namespace Emby.Plugins.Moonfin.Api;
 [Authenticated(Roles = "Admin")]
 public sealed class GetXtreamSettings : IReturn<object> { }
 
-[Route("/Moonfin/Admin/Xtream/Test", "POST")]
-[Authenticated(Roles = "Admin")]
-public sealed class TestXtreamSettings : IReturn<object>, IRequiresRequestStream
+public abstract class XtreamBody : IReturn<object>, IRequiresRequestStream
 {
     public Stream RequestStream { get; set; } = null!;
 }
 
+[Route("/Moonfin/Admin/Xtream/Test", "POST")]
+[Authenticated(Roles = "Admin")]
+public sealed class TestXtreamSettings : XtreamBody { }
+
 [Route("/Moonfin/Admin/Xtream", "POST")]
 [Authenticated(Roles = "Admin")]
-public sealed class SaveXtreamSettings : IReturn<object>, IRequiresRequestStream
-{
-    public Stream RequestStream { get; set; } = null!;
-}
+public sealed class SaveXtreamSettings : XtreamBody { }
 
 [Route("/Moonfin/Vod/Groups", "GET")]
 [Authenticated]
@@ -46,10 +45,7 @@ public sealed class GetVodItems : IReturn<object>
 
 [Route("/Moonfin/Vod/Resolve", "POST")]
 [Authenticated]
-public sealed class ResolveVodItem : IReturn<object>, IRequiresRequestStream
-{
-    public Stream RequestStream { get; set; } = null!;
-}
+public sealed class ResolveVodItem : XtreamBody { }
 
 public sealed class XtreamService(IApplicationHost host) : IService, IRequiresRequest, IHasResultFactory
 {

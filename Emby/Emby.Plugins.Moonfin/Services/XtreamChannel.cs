@@ -2,23 +2,19 @@ using System.Globalization;
 using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Channels;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
-using MediaBrowser.Model.MediaInfo;
 using Moonfin.Xtream;
 
 namespace Emby.Plugins.Moonfin.Services;
 
 /// <summary>Only items used for playback or a user action are materialized in Emby.</summary>
-public sealed class XtreamChannel(ILibraryManager library, IUserManager users, IChannelManager manager)
+public sealed partial class XtreamChannel(ILibraryManager library, IUserManager users, IChannelManager manager)
     : IChannel, IRequiresMediaInfoCallback, IHasChannelFeatures, IXtreamChannel
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly AsyncLocal<Insertion?> _pending = new();
-    private sealed record Insertion(string Parent, ChannelItemInfo Item, Insertion? Next = null);
+    private readonly AsyncLocal<ChannelItemInfo[]?> _pending = new();
     private Channel? _root;
     private Channel Root => _root ??= FindRoot(library) ?? throw new XtreamError("Refresh Internet Channels in Emby.");
 
@@ -26,11 +22,6 @@ public sealed class XtreamChannel(ILibraryManager library, IUserManager users, I
     {
         IncludeItemTypes = [nameof(Channel)], Recursive = true, EnableTotalRecordCount = false
     }).OfType<Channel>().SingleOrDefault(item => item.Name == ChannelName);
-
-    private const string ChannelName = "Moonbase Xtream VOD";
-    public string Name => ChannelName;
-    public string Description => "On-demand movies and series for Moonfin";
-    public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
 
     public ChannelFeatures Features => new()
     {
@@ -44,10 +35,6 @@ public sealed class XtreamChannel(ILibraryManager library, IUserManager users, I
             }).ToArray()
         }
     };
-
-    public IEnumerable<ImageType> GetSupportedChannelImages() => [];
-    public Task<DynamicImageResponse> GetChannelImage(ImageType type, CancellationToken ct) =>
-        Task.FromResult(new DynamicImageResponse());
 
     private static string Id(BaseItem item) => item.InternalId.ToString(CultureInfo.InvariantCulture);
 
@@ -73,43 +60,7 @@ public sealed class XtreamChannel(ILibraryManager library, IUserManager users, I
             if (resume) query.IsResumable = true;
             else query.IsFavorite = true;
         }
-        var prefix = cfg.Prefix;
-        return Task.FromResult(library.GetItemList(query, ct)
-            .Where(i => i.ExternalId?.StartsWith(prefix, StringComparison.Ordinal) == true)
-            .ToDictionary(i => i.ExternalId, i => XtreamCatalogue.Stored(i.ExternalId[prefix.Length..], Id(i),
-                i.Name, i.Overview, i.ProductionYear, i.IndexNumber, i.ParentIndexNumber, i.RunTimeTicks),
-                StringComparer.Ordinal));
-    }
-
-    public async Task<string> Resolve(XtreamSettings cfg, VodItem item, VodItem? series, CancellationToken ct)
-    {
-        await _gate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (Plugin.Instance?.XtreamStore.Current != cfg) throw new XtreamError("Account changed. Reopen the group.");
-            var prefix = cfg.Prefix;
-            var key = XtreamCatalogue.Key(prefix, item);
-            if (Find(key) is { } existing) return Id(existing);
-            var media = Make(key, item, series?.Name);
-            if (series != null)
-            {
-                var seriesKey = XtreamCatalogue.Key(prefix, series);
-                var seasonKey = prefix + "season." + series.Id + "." + item.Season;
-                var season = new VodItem("season", series.Id + "." + item.Season,
-                    $"Season {item.Season}", Number: item.Season);
-                var addition = new Insertion(seasonKey, media);
-                _pending.Value = new("", Make(seriesKey, series), new(seriesKey, Make(seasonKey, season, series.Name), addition));
-            }
-            else _pending.Value = new("", media);
-
-            await manager.RefreshChannelContent(this, series == null ? 1 : 3, null, ct).ConfigureAwait(false);
-            return Find(key) is { } saved ? Id(saved) : throw new XtreamError("Emby could not create this item.");
-        }
-        finally
-        {
-            _pending.Value = null;
-            _gate.Release();
-        }
+        return Task.FromResult(IndexRows(library.GetItemList(query, ct), cfg.Prefix));
     }
 
     public Task<ChannelItemResult> GetChannelItems(InternalChannelItemQuery query, CancellationToken ct)
@@ -123,8 +74,9 @@ public sealed class XtreamChannel(ILibraryManager library, IUserManager users, I
             ParentIds = [parent.InternalId], Recursive = false, EnableTotalRecordCount = false
         }, ct);
         var items = new List<ChannelItemInfo>();
-        for (var add = _pending.Value; add != null; add = add.Next)
-            if (add.Parent == folder) items.Add(add.Item);
+        if (_pending.Value is { } path)
+            for (var i = 0; i < path.Length; ++i)
+                if ((i == 0 ? "" : path[i - 1].Id) == folder) items.Add(path[i]);
 
         foreach (var row in rows)
         {
@@ -133,11 +85,7 @@ public sealed class XtreamChannel(ILibraryManager library, IUserManager users, I
             if (string.IsNullOrEmpty(key) || !key.StartsWith("moonfin.xt.", StringComparison.Ordinal))
                 throw new XtreamError("Unexpected VOD folder entry.");
             if (items.Count > 0 && items[0].Id == key) continue;
-            var parts = key.Split('.');
-            var item = new VodItem(parts[3], parts[4], row.Name, Summary: row.Overview,
-                Year: row.ProductionYear, Season: row.ParentIndexNumber, Number: row.IndexNumber,
-                RunTimeTicks: row.RunTimeTicks, Extension: Extension(row));
-            items.Add(Make(key, item, (row as MediaBrowser.Controller.Entities.TV.Episode)?.SeriesName));
+            items.Add(Restore(row));
         }
         return Task.FromResult(new ChannelItemResult { Items = items, TotalRecordCount = items.Count });
     }
@@ -146,51 +94,25 @@ public sealed class XtreamChannel(ILibraryManager library, IUserManager users, I
     private string Extension(BaseItem row) => row is Folder ? "" :
         XtreamJson.Format(manager.GetStaticMediaSources(row, Root).FirstOrDefault()?.Container ?? "");
 
-    private static ChannelItemInfo Make(string key, VodItem item, string? series = null)
+    private static XtreamSettings? Current => Plugin.Instance?.XtreamStore.Current;
+    private Task<BaseItem?> FindMedia(string id, CancellationToken ct) => Task.FromResult(Find(id));
+    private static Task Prepare(BaseItem item, MediaSourceInfo source, CancellationToken ct) => Task.CompletedTask;
+    private static void Configure(ChannelItemInfo info)
     {
-        var info = new ChannelItemInfo
-        {
-            Id = key, Name = item.Name, SeriesName = series, DateModified = DateTimeOffset.UnixEpoch,
-            LockedFields = [MetadataFields.Name, MetadataFields.Overview, MetadataFields.Runtime],
-            RunTimeTicks = item.RunTimeTicks, ImageUrl = item.Image, Overview = item.Summary,
-            ProductionYear = item.Year, IndexNumber = item.Number, ParentIndexNumber = item.Season
-        };
-        if (item.Kind is "series" or "season")
-        {
-            info.Type = ChannelItemType.Folder;
-            info.FolderType = item.Kind == "series" ? ChannelFolderType.Series : ChannelFolderType.Season;
-        }
-        else
-        {
-            info.Type = ChannelItemType.Media;
-            info.MediaType = ChannelMediaType.Video;
-            info.ContentType = item.Kind == "movie" ? ChannelMediaContentType.Movie : ChannelMediaContentType.Episode;
-            info.MediaSources = [new MediaSourceInfo
-            {
-                Type = MediaSourceType.Placeholder, Path = "xtream://vod/" + key + "." + item.Extension,
-                Container = item.Extension, RunTimeTicks = item.RunTimeTicks, IsRemote = true,
-                SupportsDirectPlay = false, SupportsDirectStream = false, SupportsTranscoding = false
-            }];
-        }
-        return info;
+        info.DateModified = DateTimeOffset.UnixEpoch;
+        info.LockedFields = [MetadataFields.Name, MetadataFields.Overview, MetadataFields.Runtime];
     }
 
-    public Task<IEnumerable<MediaSourceInfo>> GetChannelItemMediaInfo(string id, CancellationToken ct)
+    private async Task<string> Insert(ChannelItemInfo[] path, CancellationToken ct)
     {
-        var cfg = Plugin.Instance?.XtreamStore.Current;
-        if (cfg is not { Enabled: true } || !id.StartsWith(cfg.Prefix, StringComparison.Ordinal)) return Empty();
-        var parts = id[cfg.Prefix.Length..].Split('.');
-        if (parts.Length != 2 || !XtreamJson.Id(parts[1])) return Empty();
-        var path = parts[0] switch { "movie" when cfg.Movies => "movie", "episode" when cfg.Series => "series", _ => null };
-        if (path == null || Find(id) is not { } row) return Empty();
-        var ext = Extension(row);
-        return Task.FromResult<IEnumerable<MediaSourceInfo>>([new MediaSourceInfo
+        var key = path[^1].Id;
+        if (Find(key) is { } existing) return Id(existing);
+        try
         {
-            Id = Id(row), Path = cfg.Stream(path, parts[1], ext), Protocol = MediaProtocol.Http,
-            Container = ext, IsRemote = true, RunTimeTicks = row.RunTimeTicks,
-            SupportsDirectPlay = false, SupportsDirectStream = true, SupportsTranscoding = true
-        }]);
-
-        static Task<IEnumerable<MediaSourceInfo>> Empty() => Task.FromResult<IEnumerable<MediaSourceInfo>>([]);
+            _pending.Value = path;
+            await manager.RefreshChannelContent(this, path.Length, null, ct).ConfigureAwait(false);
+            return Find(key) is { } saved ? Id(saved) : throw new XtreamError("Emby could not create this item.");
+        }
+        finally { _pending.Value = null; }
     }
 }

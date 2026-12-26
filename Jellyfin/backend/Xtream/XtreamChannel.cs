@@ -7,33 +7,24 @@ using MediaBrowser.Model.Channels;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
-using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.DependencyInjection;
 using Moonfin.Server.Helpers;
-
 using Moonfin.Xtream;
 
 namespace Moonfin.Server.Services;
 
 /// <summary>Jellyfin stores the items people use. Catalogue reads never enumerate this channel through Jellyfin.</summary>
-public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) : IChannel, IRequiresMediaInfoCallback, IXtreamChannel
+public sealed partial class XtreamChannel(IServiceProvider services, XtreamStore store) : IChannel, IRequiresMediaInfoCallback, IXtreamChannel
 {
     // Resolving IChannelManager while Jellyfin discovers its channels would create a DI cycle.
     private ILibraryManager Library => services.GetRequiredService<ILibraryManager>();
     private IChannelManager Channels => services.GetRequiredService<IChannelManager>();
-    private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly AsyncLocal<Insertion?> _insertion = new();
     private sealed record Insertion(Guid Parent, ChannelItemInfo Child, string Version);
     private Guid _root;
-    public string Name => "Moonbase Xtream VOD";
-    public string Description => "On-demand movies and series for Moonfin";
     public string DataVersion => _insertion.Value?.Version ?? "1";
     public string? HomePageUrl => null;
-    public ChannelParentalRating ParentalRating => ChannelParentalRating.GeneralAudience;
     public bool IsEnabledFor(string userId) => false;
-    public IEnumerable<ImageType> GetSupportedChannelImages() => [];
-    public Task<DynamicImageResponse> GetChannelImage(ImageType type, CancellationToken cancellationToken) =>
-        Task.FromResult(new DynamicImageResponse());
     public InternalChannelFeatures GetChannelFeatures() => new()
     {
         MediaTypes = [ChannelMediaType.Video],
@@ -64,7 +55,6 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
         Guid? savedFor = null, bool resume = false)
     {
         var root = await Root(ct);
-        var prefix = cfg.Prefix;
         IReadOnlyList<BaseItem> entries;
         if (savedFor is { } userId)
         {
@@ -78,31 +68,7 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
             entries = Library.GetItemsResult(query).Items;
         }
         else entries = Entries(root);
-        return entries.Where(i => i.ExternalId?.StartsWith(prefix, StringComparison.Ordinal) == true)
-            .ToDictionary(i => i.ExternalId, i => XtreamCatalogue.Stored(i.ExternalId[prefix.Length..],
-                i.Id.ToString("N"), i.Name, i.Overview, i.ProductionYear, i.IndexNumber, i.ParentIndexNumber, i.RunTimeTicks),
-                StringComparer.Ordinal);
-    }
-
-    public async Task<string> Resolve(XtreamSettings config, VodItem title, VodItem? series, CancellationToken ct)
-    {
-        // Include Jellyfin's reconciliation (not just the provider callback) in the critical section.
-        await _gate.WaitAsync(ct);
-        try
-        {
-            if (config != store.Current) throw new XtreamError("Account changed. Reopen the group.");
-            var parent = await Root(ct);
-            if (series != null)
-            {
-                parent = (await Ensure(parent, Make(config, series), ct)).Id;
-                var season = new VodItem("season", series.Id + "." + title.Season,
-                    $"Season {title.Season}", Number: title.Season);
-                parent = (await Ensure(parent, Make(config, season, series.Name), ct)).Id;
-            }
-            var saved = await Ensure(parent, Make(config, title, series?.Name), ct);
-            return saved.Id.ToString("N");
-        }
-        finally { _gate.Release(); }
+        return IndexRows(entries, cfg.Prefix);
     }
 
     private async Task<BaseItem> Ensure(Guid parent, ChannelItemInfo item, CancellationToken ct)
@@ -137,15 +103,7 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
             if (row.ParentId != parent) continue;
             if (row.ChannelId != root || string.IsNullOrEmpty(row.ExternalId))
                 throw new InvalidOperationException("Unexpected Xtream folder entry");
-            var restored = new ChannelItemInfo
-            {
-                Id = row.ExternalId, Name = row.Name, RunTimeTicks = row.RunTimeTicks, Overview = row.Overview,
-                IndexNumber = row.IndexNumber, ParentIndexNumber = row.ParentIndexNumber, ProductionYear = row.ProductionYear,
-                SeriesName = (row as MediaBrowser.Controller.Entities.TV.Episode)?.SeriesName
-            };
-            var kind = row.ExternalId.Split('.')[3];
-            Describe(restored, kind, Path.GetExtension(row.Path)?.TrimStart('.') ?? "");
-            items.Add(restored);
+            items.Add(Restore(row));
         }
 
         // Jellyfin can also ask for another folder in the same execution context.
@@ -154,57 +112,27 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
         return new ChannelItemResult { Items = items, TotalRecordCount = items.Count };
     }
 
-    private static ChannelItemInfo Make(XtreamSettings cfg, VodItem item, string? seriesName = null)
+    private XtreamSettings Current => store.Current;
+    private static string Id(BaseItem row) => row.Id.ToString("N");
+    private static string Extension(BaseItem row) => XtreamJson.Format(Path.GetExtension(row.Path)?.TrimStart('.') ?? "");
+    private static void Configure(ChannelItemInfo info)
     {
-        var info = new ChannelItemInfo
-        {
-            Id = XtreamCatalogue.Key(cfg.Prefix, item), Name = item.Name, RunTimeTicks = item.RunTimeTicks, Overview = item.Summary,
-            ImageUrl = item.Image,
-            IndexNumber = item.Number, ParentIndexNumber = item.Season, SeriesName = seriesName, ProductionYear = item.Year
-        };
-        Describe(info, item.Kind, item.Extension);
-        return info;
+        if (info.MediaSources?.FirstOrDefault() is { } source) source.SupportsProbing = false;
     }
 
-    private static void Describe(ChannelItemInfo info, string kind, string extension)
-    {
-        if (kind is "series" or "season")
-        {
-            info.Type = ChannelItemType.Folder;
-            info.FolderType = kind == "series" ? ChannelFolderType.Series : ChannelFolderType.Season;
-            return;
-        }
+    private async Task<BaseItem?> FindMedia(string id, CancellationToken ct) =>
+        Entries(await Root(ct)).SingleOrDefault(i => i.ExternalId == id);
 
-        info.Type = ChannelItemType.Media;
-        info.MediaType = ChannelMediaType.Video;
-        info.ContentType = kind == "episode" ? ChannelMediaContentType.Episode : ChannelMediaContentType.Movie;
-        // Save a path without credentials. The playable source is supplied only at playback time.
-        var format = XtreamJson.Format(extension);
-        info.MediaSources = [new MediaSourceInfo
-        {
-            Type = MediaSourceType.Placeholder, Path = "xtream://vod/" + info.Id + "." + format,
-            Container = format, SupportsProbing = false, RunTimeTicks = info.RunTimeTicks, IsRemote = true,
-            SupportsDirectPlay = false, SupportsDirectStream = false, SupportsTranscoding = false
-        }];
+    private async Task<string> Insert(ChannelItemInfo[] path, CancellationToken ct)
+    {
+        var parent = await Root(ct);
+        foreach (var item in path) parent = (await Ensure(parent, item, ct)).Id;
+        return parent.ToString("N");
     }
 
-    public async Task<IEnumerable<MediaSourceInfo>> GetChannelItemMediaInfo(string id, CancellationToken ct)
+    private async Task Prepare(BaseItem item, MediaSourceInfo source, CancellationToken ct)
     {
-        var cfg = store.Current;
-        if (!cfg.Enabled || !id.StartsWith(cfg.Prefix, StringComparison.Ordinal)) return [];
-        var parts = id[cfg.Prefix.Length..].Split('.');
-        if (parts.Length != 2 || !XtreamJson.Id(parts[1])) return [];
-        var path = parts[0] switch { "movie" when cfg.Movies => "movie", "episode" when cfg.Series => "series", _ => null };
-        if (path == null) return [];
-        var item = Entries(await Root(ct)).SingleOrDefault(i => i.ExternalId == id);
-        if (item == null) return [];
-        var ext = XtreamJson.Format(Path.GetExtension(item.Path)?.TrimStart('.') ?? "");
-        var source = new MediaSourceInfo
-        {
-            Id = item.Id.ToString("N"), Path = cfg.Stream(path, parts[1], ext), Protocol = MediaProtocol.Http,
-            Container = ext, IsRemote = true, IsInfiniteStream = false, RunTimeTicks = item.RunTimeTicks,
-            SupportsDirectPlay = false, SupportsDirectStream = true, SupportsTranscoding = true
-        };
+        source.IsInfiniteStream = false;
         try
         {
             var probe = await services.GetRequiredService<IMediaEncoder>().GetMediaInfo(new MediaInfoRequest
@@ -225,6 +153,5 @@ public sealed class XtreamChannel(IServiceProvider services, XtreamStore store) 
         {
             // Some providers prohibit probing but accept an ordinary stream request.
         }
-        return [source];
     }
 }

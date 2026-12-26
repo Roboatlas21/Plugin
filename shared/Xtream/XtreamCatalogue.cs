@@ -26,14 +26,6 @@ public sealed class XtreamCatalogue(XtreamStore store, XtreamClient client, IXtr
 
     internal static string Key(string prefix, VodItem item) => prefix + item.Kind + "." + item.Id;
 
-    internal static VodItem Stored(string key, string id, string name, string? summary,
-        int? year, int? number, int? season, long? duration)
-    {
-        var split = key.IndexOf('.');
-        return new VodItem(key[..split], key[(split + 1)..], name, Summary: summary, Year: year,
-            Number: number, Season: season, RunTimeTicks: duration, ItemId: id);
-    }
-
     private static bool Allowed(XtreamSettings cfg, string kind) => cfg.Enabled && (kind switch
     {
         "movie" => cfg.Movies,

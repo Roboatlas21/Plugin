@@ -136,37 +136,30 @@ public sealed class XtreamClient : IDisposable
         {
             var episodes = root.Field("episodes");
             var items = new List<VodItem>();
-            void Add(JsonElement group, int? season)
+            void Add(JsonElement ep, int? season)
             {
-                foreach (var ep in ArrayOf(group))
-                {
-                    var id = ep.Read("id");
-                    if (!XtreamJson.Id(id)) continue;
-                    var info = ep.Field("info");
-                    var number = ep.Number("episode_num");
-                    items.Add(new VodItem("episode", id, ep.Text("title") ?? $"Episode {number}",
-                        Artwork(cfg, info.Text("movie_image")), info.Text("plot"), Number: number,
-                        Season: ep.Number("season") ?? season ?? 1, SeriesId: series, RunTimeTicks: info.Duration(),
-                        Extension: XtreamJson.Format(ep.Read("container_extension"))));
-                }
+                var id = ep.Read("id");
+                if (!XtreamJson.Id(id)) return;
+                var info = ep.Field("info");
+                var number = ep.Number("episode_num");
+                items.Add(new VodItem("episode", id, ep.Text("title") ?? $"Episode {number}",
+                    Artwork(cfg, info.Text("movie_image")), info.Text("plot"), Number: number,
+                    Season: ep.Number("season") ?? season ?? 1, SeriesId: series, RunTimeTicks: info.Duration(),
+                    Extension: XtreamJson.Format(ep.Read("container_extension"))));
             }
             if (episodes.ValueKind == JsonValueKind.Object)
             {
                 foreach (var entry in episodes.EnumerateObject())
                     if (entry.Value.ValueKind == JsonValueKind.Array)
-                        Add(entry.Value, int.TryParse(entry.Name, out var season) ? season : null);
+                        foreach (var ep in entry.Value.EnumerateArray())
+                            Add(ep, int.TryParse(entry.Name, out var season) ? season : null);
             }
             else
             {
-                foreach (var group in ArrayOf(episodes))
-                {
-                    if (group.ValueKind == JsonValueKind.Array) Add(group, null);
-                    else if (group.ValueKind == JsonValueKind.Object)
-                    {
-                        Add(episodes, null);
-                        break;
-                    }
-                }
+                foreach (var entry in ArrayOf(episodes))
+                    if (entry.ValueKind == JsonValueKind.Array)
+                        foreach (var ep in entry.EnumerateArray()) Add(ep, null);
+                    else Add(entry, null);
             }
             return items.GroupBy(i => i.Id).Select(g => g.First()).OrderBy(i => i.Season).ThenBy(i => i.Number).ToArray();
         }, ct);

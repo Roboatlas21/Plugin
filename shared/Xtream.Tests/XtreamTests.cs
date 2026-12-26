@@ -159,7 +159,8 @@ public sealed class XtreamTests
     [Theory]
     [InlineData("""{"1":[{"id":"5","episode_num":2,"info":{"duration_secs":"90"}}]}""")]
     [InlineData("""[{"id":"5","episode_num":2,"season":1,"info":{"duration_secs":90}}]""")]
-    public async Task EpisodeListsHandleBothShapes(string episodes)
+    [InlineData("""[[{"id":"5","episode_num":2,"info":{"duration_secs":90}}]]""")]
+    public async Task EpisodeListsHandleProviderShapes(string episodes)
     {
         using var client = new XtreamClient(new Provider(_ => "{\"episodes\":" + episodes + "}"));
         var ep = Assert.Single(await client.Episodes(Account, "3", default));
@@ -167,6 +168,18 @@ public sealed class XtreamTests
         Assert.Equal(1, ep.Season);
         Assert.Equal(2, ep.Number);
         Assert.Equal(TimeSpan.FromSeconds(90).Ticks, ep.RunTimeTicks);
+    }
+
+    [Fact]
+    public async Task MixedEpisodeListsKeepNestedSeasonsAndDiscardDuplicateOrInvalidIds()
+    {
+        using var client = new XtreamClient(new Provider(_ => """
+            {"episodes":[{"id":"3","season":2},[{"id":"1","container_extension":"MKV"},{"id":"3"}],null,{"id":"x"}]}
+            """));
+        var episodes = await client.Episodes(Account, "3", default);
+        Assert.Equal(new[] { "1", "3" }, episodes.Select(i => i.Id));
+        Assert.Equal("mkv", episodes[0].Extension);
+        Assert.Equal(2, episodes[1].Season);
     }
 
     private sealed class SavedChannel(Guid viewer) : IXtreamChannel

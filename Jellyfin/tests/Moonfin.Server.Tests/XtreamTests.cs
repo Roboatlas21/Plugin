@@ -1,0 +1,141 @@
+using System.Net;
+using System.Text.Json;
+using Moonfin.Server.Xtream;
+using Xunit;
+
+namespace Moonfin.Server.Tests;
+
+public sealed class XtreamTests
+{
+    private static XtreamSettings Account => new()
+    {
+        Url = "https://provider.invalid", Username = "one", Password = "a/b+c&d", Enabled = true
+    };
+
+    private sealed class Provider(Func<Uri, string> reply) : HttpMessageHandler
+    {
+        internal int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                { Content = new StringContent(reply(request.RequestUri!)) });
+        }
+    }
+
+    [Fact]
+    public void PasswordReuseAndHistoryAreScopedToTheProviderAccount()
+    {
+        var current = Account;
+        var edit = current with { Url = current.Url + "/", Password = "" };
+        Assert.Equal(current.Password, edit.Normalize(current).Password);
+        Assert.Throws<XtreamError>(() => (edit with { Username = "two" }).Normalize(current));
+        Assert.Throws<XtreamError>(() => (edit with { Url = "https://other.invalid" }).Normalize(current));
+        Assert.Throws<XtreamError>(() => (current with { Url = "file:///local" }).Normalize(current));
+        Assert.DoesNotContain(current.Password, current.ToString());
+        Assert.Contains("password=a%2Fb%2Bc%26d", current.Api().Query);
+        Assert.Equal(current.Prefix, (current with { Password = "changed" }).Prefix);
+        Assert.NotEqual(current.Prefix, (current with { Username = "two" }).Prefix);
+        Assert.Null(XtreamClient.Artwork(current, current.Stream("movie", "123", "jpg")));
+        Assert.Null(XtreamClient.Artwork(current, "https://images.invalid/a?password=hidden"));
+    }
+
+    [Fact]
+    public void PlaylistIsLiveOnlyDeduplicatedAndFilteredBeforeJellyfinIndexesIt()
+    {
+        using var rows = JsonDocument.Parse("""
+            [
+              {"stream_id":4,"category_id":1},
+              {"stream_id":9,"category_id":2,"stream_type":"movie"},
+              {"stream_id":"12","name":"News\n#EXTINF:0","category_id":"2","epg_channel_id":"news-us","num":"24"},
+              {"stream_id":"12","category_id":"2"},
+              {"stream_id":"../path","category_id":2}
+            ]
+            """);
+        using var text = new StringWriter();
+        var cfg = Account with { LiveGroups = ["2"] };
+        XtreamSync.WritePlaylist(text, rows.RootElement, new() { ["2"] = "Local" }, cfg, default);
+        var lines = text.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(3, lines.Length);
+        Assert.Equal("#EXTM3U", lines[0]);
+        Assert.Contains("tvg-id=\"news-us\" tvg-chno=\"24\"", lines[1]);
+        Assert.Contains("group-title=\"Local\"", lines[1]);
+        Assert.Equal("https://provider.invalid/live/one/a%2Fb%2Bc%26d/12.ts", lines[2]);
+        Assert.Throws<XtreamError>(() => XtreamSync.WritePlaylist(TextWriter.Null, rows.RootElement, new(),
+            cfg with { LiveGroups = ["99"] }, default));
+    }
+
+    [Fact]
+    public void LargeLineupCanBeRestrictedToOneOfSixHundredGroups()
+    {
+        var groups = Enumerable.Range(0, 600).ToDictionary(i => i.ToString(), i => $"Group {i}");
+        using var rows = JsonSerializer.SerializeToDocument(
+            Enumerable.Range(1, 60_000).Select(i => new { stream_id = i, category_id = i % 600 }));
+        using var text = new StringWriter();
+        XtreamSync.WritePlaylist(text, rows.RootElement, groups, Account with { LiveGroups = ["17"] }, default);
+        var entries = text.ToString().Split(Environment.NewLine).Where(line => line.StartsWith("#EXTINF")).ToList();
+        Assert.Equal(100, entries.Count);
+        Assert.All(entries, line => Assert.Contains("group-title=\"Group 17\"", line));
+    }
+
+    [Fact]
+    public async Task TitlesAreFetchedByGroupAndReusedAcrossPages()
+    {
+        var provider = new Provider(uri =>
+        {
+            Assert.Contains("action=get_vod_streams&category_id=7", uri.Query);
+            return """
+                [{"stream_id":11,"category_id":"7","name":"Film","container_extension":"MKV"},
+                 {"stream_id":"12","category_id":8,"name":"Other"}]
+                """;
+        });
+        using var client = new XtreamClient(provider);
+        var account = Account;
+        var requests = Enumerable.Range(0, 8).Select(_ => client.Titles(account, "movie", "7", default));
+        foreach (var page in await Task.WhenAll(requests))
+        {
+            var title = Assert.Single(page);
+            Assert.Equal("11", title.Id);
+            Assert.Equal("mkv", title.Extension);
+            Assert.Null(title.ItemId);
+        }
+        Assert.Equal(1, provider.Calls);
+        await client.Titles(account with { Username = "someone" }, "movie", "7", default);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Theory]
+    [InlineData("""{"1":[{"id":"5","episode_num":2,"info":{"duration_secs":"90"}}]}""")]
+    [InlineData("""[{"id":"5","episode_num":2,"season":1,"info":{"duration_secs":90}}]""")]
+    public async Task EpisodeListsHandleBothShapes(string episodes)
+    {
+        using var client = new XtreamClient(new Provider(_ => "{\"episodes\":" + episodes + "}"));
+        var ep = Assert.Single(await client.Episodes(Account, "3", default));
+        Assert.Equal("3", ep.SeriesId);
+        Assert.Equal(1, ep.Season);
+        Assert.Equal(2, ep.Number);
+        Assert.Equal(TimeSpan.FromSeconds(90).Ticks, ep.RunTimeTicks);
+    }
+
+    [Fact]
+    public async Task CorruptSettingsAndInvalidGuidesAreNotUsed()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new XtreamStore(directory.FullName);
+            store.Save(Account);
+            Assert.Equal(Account.Username, new XtreamStore(directory.FullName).Current.Username);
+            var file = Path.Combine(directory.FullName, "settings.json");
+            await File.WriteAllTextAsync(file, "{");
+            Assert.False(new XtreamStore(directory.FullName).Current.Enabled);
+            Assert.Equal("{", await File.ReadAllTextAsync(file));
+            var guide = Path.Combine(directory.FullName, "guide.xml");
+            await File.WriteAllTextAsync(guide, "<tv/>");
+            await Assert.ThrowsAsync<XtreamError>(() => XtreamSync.ValidateGuide(guide, default));
+            await File.WriteAllTextAsync(guide, "<!DOCTYPE tv SYSTEM 'missing.dtd'><tv><channel id='1'/></tv>");
+            await XtreamSync.ValidateGuide(guide, default);
+        }
+        finally { directory.Delete(true); }
+    }
+}

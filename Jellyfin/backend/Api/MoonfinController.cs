@@ -125,9 +125,12 @@ public class MoonfinController : ControllerBase
     {
         var config = MoonfinPlugin.Instance?.Configuration;
 
+        var xtream = (HttpContext?.RequestServices?.GetService(typeof(Xtream.XtreamStore)) as Xtream.XtreamStore)?.Current;
         return Ok(new MoonfinPingResponse
         {
             Installed = true,
+            VodMovies = xtream is { Enabled: true, Movies: true },
+            VodSeries = xtream is { Enabled: true, Series: true },
             Version = MoonfinPlugin.Instance?.Version.ToString() ?? "1.0.0.0",
             SettingsSyncEnabled = config?.EnableSettingsSync ?? false,
             ServerName = "Jellyfin",
@@ -1885,6 +1888,12 @@ public class MoonfinCopySettingsRequest
 /// </summary>
 public class MoonfinPingResponse
 {
+    [JsonPropertyName("vodMovies")]
+    public bool VodMovies { get; set; }
+
+    [JsonPropertyName("vodSeries")]
+    public bool VodSeries { get; set; }
+
     // The host serializes member names verbatim, so the documented camelCase
     // is pinned here.
     [JsonPropertyName("installed")]

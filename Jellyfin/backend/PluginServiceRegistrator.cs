@@ -25,6 +25,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
     /// <inheritdoc />
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
+        serviceCollection.AddSingleton<Xtream.XtreamStore>();
+        serviceCollection.AddSingleton<Xtream.XtreamClient>();
+        serviceCollection.AddSingleton<Xtream.XtreamSync>();
+        serviceCollection.AddSingleton<Xtream.XtreamChannel>();
+        serviceCollection.AddSingleton<MediaBrowser.Controller.Channels.IChannel>(sp => sp.GetRequiredService<Xtream.XtreamChannel>());
         serviceCollection.AddSingleton<LiveTvChannelGroupsService>();
         serviceCollection.AddHostedService<LiveTvChannelGroupsSnapshotWorker>();
         serviceCollection.AddSingleton<MoonfinSettingsService>();

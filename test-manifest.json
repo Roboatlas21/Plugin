@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/Roboatlas21/Plugin/c472a47f3570671b5340d30eb184c9c696874db7/Jellyfin/backend/assets/logo.png",
     "versions": [
       {
+        "version": "3.2.0.1",
+        "changelog": "Bring the Live TV channel group test build up to Moonbase 3.2, including the Live TV Direct Play admin setting.",
+        "targetAbi": "10.10.0.0",
+        "sourceUrl": "https://github.com/Roboatlas21/Plugin/releases/download/test-3.2.0.1/Moonfin.Server-3.2.0.1.zip",
+        "checksum": "8D57DA89A1100488E2E7D1F0FB216607",
+        "timestamp": "2026-12-27T06:05:42Z"
+      },
+      {
         "version": "3.1.1.17",
         "changelog": "Keep the first cache’s group labels when duplicate M3U caches agree, preserving the original spacing.",
         "targetAbi": "10.10.0.0",

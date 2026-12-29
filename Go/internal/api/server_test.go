@@ -263,6 +263,36 @@ func TestChangedDefaultsWaitForApplyDefaults(t *testing.T) {
 	}
 }
 
+func TestLiveTVDefaultsRoundTrip(t *testing.T) {
+	for _, key := range []string{"liveTvPlayImmediately", "epgTvNowNext", "liveTvChannelArrows"} {
+		for _, enabled := range []bool{true, false} {
+			s := newTestServer()
+			global := map[string]any{key: !enabled}
+			saveConfig(t, s, map[string]any{
+				"DefaultUserSettings":   global,
+				"DefaultDeviceSettings": map[string]any{"tv": map[string]any{key: enabled}},
+			})
+			_, cfg := call(t, s, adminMain, "GET", "/Moonfin/Admin/Configuration", "", nil)
+			tv := cfg["DefaultDeviceSettings"].(map[string]any)["tv"].(map[string]any)
+			if tv[key] != enabled {
+				t.Fatalf("reloading %s: got %v, want %t", key, tv[key], enabled)
+			}
+			_, got := call(t, s, userMain, "GET", "/Moonfin/Settings/Resolved/tv", "", nil)
+			if got[key] != enabled {
+				t.Fatalf("resolving %s: got %v, want %t", key, got[key], enabled)
+			}
+			saveConfig(t, s, map[string]any{
+				"DefaultUserSettings":   global,
+				"DefaultDeviceSettings": map[string]any{"tv": map[string]any{key: nil}},
+			})
+			_, got = call(t, s, userMain, "GET", "/Moonfin/Settings/Resolved/tv", "", nil)
+			if got[key] != !enabled {
+				t.Fatalf("inheriting %s: got %v, want %t", key, got[key], !enabled)
+			}
+		}
+	}
+}
+
 func TestDeviceDefaults(t *testing.T) {
 	s := newTestServer()
 	saveConfig(t, s, map[string]any{

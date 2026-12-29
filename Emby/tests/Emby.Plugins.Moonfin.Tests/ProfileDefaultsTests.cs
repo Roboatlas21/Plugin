@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using System.Xml.Serialization;
 using Emby.Plugins.Moonfin.Models;
 using Emby.Plugins.Moonfin.Services;
@@ -39,6 +40,21 @@ public sealed class ProfileDefaultsTests : IDisposable
     }
 
     private MoonfinUserSettings Read(Guid userId) => _service.GetUserSettingsAsync(userId).GetAwaiter().GetResult()!;
+
+    [Fact]
+    public async Task LiveTvPlayImmediatelySurvivesAnOlderClientAndCanBeTurnedOff()
+    {
+        var enabled = JsonSerializer.Deserialize<MoonfinSettingsProfile>("{\"liveTvPlayImmediately\":true}")!;
+        var id = await SeedAsync("tv", enabled);
+        await SeedAsync("tv", new MoonfinSettingsProfile { Use24HourClock = true }, id);
+
+        var saved = Read(id);
+        Assert.True(_service.ResolveProfile(saved, "tv", Config()).LiveTvPlayImmediately);
+        Assert.Null(_service.ResolveProfile(saved, "mobile", Config()).LiveTvPlayImmediately);
+
+        await SeedAsync("tv", new MoonfinSettingsProfile { LiveTvPlayImmediately = false }, id);
+        Assert.Contains("\"liveTvPlayImmediately\":false", JsonSerializer.Serialize(Read(id).Tv));
+    }
 
     private static PluginConfiguration Config() => new()
     {
@@ -161,6 +177,30 @@ public sealed class ProfileDefaultsTests : IDisposable
         Assert.True(global.Use24HourClock);
         Assert.Equal("never", global.ClockBehavior);
         Assert.Null(global.CinemaModeEnabled);
+    }
+
+    [Fact]
+    public async Task ApplyLiveTvPlayImmediatelyToAllUsersChangesOnlyTheChosenSetting()
+    {
+        var config = Config();
+        var defaults = config.DefaultUserSettings!;
+        var alice = await SeedAsync("tv", new MoonfinSettingsProfile { LiveTvPlayImmediately = false, Use24HourClock = false });
+        var bob = await SeedAsync("global", new MoonfinSettingsProfile { ClockBehavior = "never" });
+        string[] keys = ["liveTvPlayImmediately"];
+
+        Assert.Equal(0, await _service.MergeDefaultsAsync(config, ["global"], keys, null));
+        defaults.LiveTvPlayImmediately = true;
+        Assert.True(_service.ResolveProfile(new MoonfinUserSettings(), "tv", config).LiveTvPlayImmediately);
+        Assert.Equal(2, await _service.MergeDefaultsAsync(config, ["global"], keys, null));
+        Assert.True(Read(alice).Tv!.LiveTvPlayImmediately);
+        Assert.False(Read(alice).Tv!.Use24HourClock);
+        Assert.True(Read(bob).Global!.LiveTvPlayImmediately);
+        Assert.Equal("never", Read(bob).Global!.ClockBehavior);
+
+        defaults.LiveTvPlayImmediately = false;
+        Assert.Equal(2, await _service.MergeDefaultsAsync(config, ["global"], keys, null));
+        Assert.False(Read(alice).Tv!.LiveTvPlayImmediately);
+        Assert.False(Read(bob).Global!.LiveTvPlayImmediately);
     }
 
     [Fact]

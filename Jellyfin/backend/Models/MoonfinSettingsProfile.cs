@@ -1138,6 +1138,9 @@ public class MoonfinSettingsProfile
     [JsonPropertyName("liveTvCategoryDisplay")]
     public string? LiveTvCategoryDisplay { get; set; }
 
+    [JsonPropertyName("liveTvPlayImmediately")]
+    public bool? LiveTvPlayImmediately { get; set; }
+
     [JsonPropertyName("allGenresImageType")]
     public string? AllGenresImageType { get; set; }
 

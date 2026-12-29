@@ -4873,6 +4873,15 @@
                                 </select>
                             </div>
                             <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="DefaultLiveTvPlayImmediately">Play Live Programs Immediately</label>
+                                <select id="DefaultLiveTvPlayImmediately" is="emby-select">
+                                    <option value="">Not set (user decides)</option>
+                                    <option value="true">Yes</option>
+                                    <option value="false">No</option>
+                                </select>
+                                <div class="fieldDescription">Selecting a program airing now in the TV guide starts live playback. Past and future programs still show details.</div>
+                            </div>
+                            <div class="inputContainer">
                                 <label class="inputLabel inputLabelUnfocused" for="DefaultEpgMobileView">Guide View (mobile)</label>
                                 <select id="DefaultEpgMobileView" is="emby-select">
                                     <option value="">Not set (user decides)</option>
@@ -7960,7 +7969,7 @@
                 bool: [
                     'screensaverEnabled', 'screensaverDuringAudio', 'screensaverRequireRating',
                     'playlistsGroupByType', 'showChapterMarkers', 'showDescriptionOnPause', 'osdLockEnabled',
-                    'playerSwipeGestures', 'liveTvDirectPlayEnabled', 'audioNightMode', 'assDirectPlay',
+                    'playerSwipeGestures', 'liveTvPlayImmediately', 'liveTvDirectPlayEnabled', 'audioNightMode', 'assDirectPlay',
                     'pgsDirectPlay', 'subtitlesShadow', 'subtitlesUseEmbeddedStyles',
                     'subtitlesUseEmbeddedFontSizes', 'syncPlayEnableSyncCorrection', 'syncPlayUseSpeedToSync',
                     'syncPlayUseSkipToSync', 'downloadWifiOnly', 'reportDownloadsAsActivity', 'autoDownloadEnabled',

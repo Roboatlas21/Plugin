@@ -392,6 +392,7 @@ namespace Emby.Plugins.Moonfin.Models
         [JsonPropertyName("personPageSortOption")] public string? PersonPageSortOption { get; set; }
         [JsonPropertyName("liveTvChannelSortBy")] public string? LiveTvChannelSortBy { get; set; }
         [JsonPropertyName("liveTvCategoryDisplay")] public string? LiveTvCategoryDisplay { get; set; }
+        [JsonPropertyName("liveTvChannelArrows")] public bool? LiveTvChannelArrows { get; set; }
         [JsonPropertyName("liveTvPlayImmediately")] public bool? LiveTvPlayImmediately { get; set; }
         [JsonPropertyName("allGenresImageType")] public string? AllGenresImageType { get; set; }
         [JsonPropertyName("groupItemsIntoCollections")] public bool? GroupItemsIntoCollections { get; set; }

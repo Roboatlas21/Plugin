@@ -5063,6 +5063,15 @@
                                 <div class="fieldDescription">Selecting a program airing now in the TV guide starts live playback. Past and future programs still show details.</div>
                             </div>
                             <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="DefaultLiveTvChannelArrows">Use Up/Down to Change Channels (TV)</label>
+                                <select id="DefaultLiveTvChannelArrows" is="emby-select">
+                                    <option value="">Not set (user decides)</option>
+                                    <option value="true">Yes</option>
+                                    <option value="false">No</option>
+                                </select>
+                                <div class="fieldDescription">During Live TV playback, Up tunes the next channel and Down tunes the previous one. The guide and playback controls keep their usual navigation.</div>
+                            </div>
+                            <div class="inputContainer">
                                 <label class="inputLabel inputLabelUnfocused" for="DefaultEpgTvNowNext">Now and Next in Two Columns (TV)</label>
                                 <select id="DefaultEpgTvNowNext" is="emby-select">
                                     <option value="">Not set (user decides)</option>

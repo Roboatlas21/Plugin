@@ -179,6 +179,23 @@ public sealed class ProfileDefaultsTests : IDisposable
         Assert.Null(global.CinemaModeEnabled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ApplyChannelArrowsToAllTvProfiles(bool enabled)
+    {
+        var config = Config();
+        config.DefaultDeviceSettings!.Tv!.LiveTvChannelArrows = enabled;
+        var alice = await SeedAsync("tv", new MoonfinSettingsProfile { LiveTvChannelArrows = !enabled, EpgTvNowNext = true });
+        var bob = await SeedAsync("tv", new MoonfinSettingsProfile());
+
+        Assert.Equal(2, await _service.MergeDefaultsAsync(config, ["tv"], ["liveTvChannelArrows"], null));
+        Assert.Equal(enabled, Read(alice).Tv!.LiveTvChannelArrows);
+        Assert.Equal(enabled, Read(bob).Tv!.LiveTvChannelArrows);
+        Assert.True(Read(alice).Tv!.EpgTvNowNext);
+        Assert.Null(_service.ResolveProfile(Read(alice), "mobile", config).LiveTvChannelArrows);
+    }
+
     [Fact]
     public async Task ApplyNowNextToTvLeavesTheMobileGuideChoiceAlone()
     {

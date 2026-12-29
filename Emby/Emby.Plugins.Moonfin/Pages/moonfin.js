@@ -256,7 +256,11 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         });
         Object.keys(PLAIN_DEFAULTS).forEach(function(kind) {
             PLAIN_DEFAULTS[kind].forEach(function(key) {
-                setSelectValue(view, plainDefaultField(key), defaults[key], 'Configured value');
+                if (kind === 'bool') {
+                    setNullableBoolSelect(view, plainDefaultField(key), defaults[key]);
+                } else {
+                    setSelectValue(view, plainDefaultField(key), defaults[key], 'Configured value');
+                }
             });
         });
     }

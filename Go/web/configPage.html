@@ -8032,7 +8032,11 @@
                 });
                 Object.keys(PLAIN_DEFAULTS).forEach(function(kind) {
                     PLAIN_DEFAULTS[kind].forEach(function(key) {
-                        setSelectValue(plainDefaultField(key), defaults[key], 'Configured value');
+                        if (kind === 'bool') {
+                            setNullableBoolSelect(plainDefaultField(key), defaults[key]);
+                        } else {
+                            setSelectValue(plainDefaultField(key), defaults[key], 'Configured value');
+                        }
                     });
                 });
             }

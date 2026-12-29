@@ -180,6 +180,20 @@ public sealed class ProfileDefaultsTests : IDisposable
     }
 
     [Fact]
+    public async Task ApplyNowNextToTvLeavesTheMobileGuideChoiceAlone()
+    {
+        var config = Config();
+        config.DefaultDeviceSettings!.Tv!.EpgTvNowNext = true;
+        var id = await SeedAsync("tv", new MoonfinSettingsProfile { EpgTvNowNext = false, EpgMobileView = "grid" });
+
+        Assert.Equal(1, await _service.MergeDefaultsAsync(config, ["tv"], ["epgTvNowNext"], null));
+        var tv = Read(id).Tv!;
+        Assert.True(tv.EpgTvNowNext);
+        Assert.Equal("grid", tv.EpgMobileView);
+        Assert.Contains("\"epgTvNowNext\":true", JsonSerializer.Serialize(tv));
+    }
+
+    [Fact]
     public async Task ApplyLiveTvPlayImmediatelyToAllUsersChangesOnlyTheChosenSetting()
     {
         var config = Config();

@@ -422,6 +422,7 @@ namespace Emby.Plugins.Moonfin.Models
         [JsonPropertyName("personalRatingStyle")] public string? PersonalRatingStyle { get; set; }
         [JsonPropertyName("personalRatingIntervals")] public int? PersonalRatingIntervals { get; set; }
         [JsonPropertyName("epgMobileView")] public string? EpgMobileView { get; set; }
+        [JsonPropertyName("epgTvNowNext")] public bool? EpgTvNowNext { get; set; }
         [JsonPropertyName("sinceYouWatched1Enabled")] public bool? SinceYouWatched1Enabled { get; set; }
         [JsonPropertyName("sinceYouWatched2Enabled")] public bool? SinceYouWatched2Enabled { get; set; }
         [JsonPropertyName("sinceYouWatched3Enabled")] public bool? SinceYouWatched3Enabled { get; set; }

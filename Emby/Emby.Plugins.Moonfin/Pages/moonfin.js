@@ -213,7 +213,7 @@ define(['baseView', 'loading', 'emby-input', 'emby-button', 'emby-checkbox', 'em
         bool: [
             'screensaverEnabled', 'screensaverDuringAudio', 'screensaverRequireRating', 'playlistsGroupByType',
             'showChapterMarkers', 'showDescriptionOnPause', 'osdLockEnabled', 'playerSwipeGestures',
-            'liveTvPlayImmediately', 'liveTvDirectPlayEnabled', 'audioNightMode', 'assDirectPlay', 'pgsDirectPlay', 'subtitlesShadow',
+            'epgTvNowNext', 'liveTvPlayImmediately', 'liveTvDirectPlayEnabled', 'audioNightMode', 'assDirectPlay', 'pgsDirectPlay', 'subtitlesShadow',
             'subtitlesUseEmbeddedStyles', 'subtitlesUseEmbeddedFontSizes', 'downloadWifiOnly',
             'reportDownloadsAsActivity', 'autoDownloadEnabled', 'autoDownloadBackgroundRefresh', 'seerrHideNsfw'
         ],

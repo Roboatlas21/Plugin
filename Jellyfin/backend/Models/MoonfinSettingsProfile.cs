@@ -1228,6 +1228,9 @@ public class MoonfinSettingsProfile
     [JsonPropertyName("epgMobileView")]
     public string? EpgMobileView { get; set; }
 
+    [JsonPropertyName("epgTvNowNext")]
+    public bool? EpgTvNowNext { get; set; }
+
     [JsonPropertyName("sinceYouWatched1Enabled")]
     public bool? SinceYouWatched1Enabled { get; set; }
 
